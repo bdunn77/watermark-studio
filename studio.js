@@ -48,12 +48,19 @@
     return {client,project,file,date,proof:'WS-'+(hash>>>0).toString(36).toUpperCase().padStart(7,'0')};
   }
 
-  async function openAsset(file, kind) {
+  async function openAsset(file, kind, isSource = false) {
     const url = URL.createObjectURL(file);
     const el = kind === 'video' ? document.createElement('video') : new Image();
     const close = () => { if (kind === 'video') { el.pause(); el.removeAttribute('src'); el.load(); } else el.removeAttribute('src'); URL.revokeObjectURL(url); };
     try {
-      if (kind === 'video') { el.preload = 'auto'; el.muted = true; el.playsInline = true; }
+      if (kind === 'video') {
+        el.preload = 'auto';
+        el.playsInline = true;
+        // Watermark overlays must stay silent so they never fight the source's sound.
+        // The source itself keeps its audio — only the preview defaults below are silent.
+        el.muted = !isSource;
+        if (isSource) el.defaultMuted = false;
+      }
       await new Promise((resolve,reject) => {
         const event = kind === 'video' ? 'loadeddata' : 'load';
         const finish = (err) => { clearTimeout(timeout); el.removeEventListener(event, ready); el.removeEventListener('error', bad); if(err) reject(err); else resolve(); };
@@ -79,7 +86,7 @@
     if (!entry) return;
     report(`Opening ${entry.file.name}…`);
     try {
-      const m = await openAsset(entry.file,entry.kind);
+      const m = await openAsset(entry.file,entry.kind,true);
       if (request !== sourceRequest) { m.close(); return; }
       state.media = m;
       if (entry.kind === 'video') {
@@ -178,7 +185,7 @@
       if (l.kind !== 'video' || !l.source) continue;
       const v = l.source;
       if (!isVideo() || !state.media || state.compare || state.busy || !l.visible || t < l.start || (l.end != null && t >= l.end)) { v.pause(); continue; }
-      v.loop = true;
+      v.loop = true; v.muted = true; v.volume = 0;
       const target = (t-l.start)%v.duration;
       const distance = Math.abs(v.currentTime-target);
       if (!v.seeking && distance > (running ? .16 : .025)) {
@@ -199,6 +206,7 @@
     if (v && m) {
       $('scrub').value = t; $('clock').textContent = `${clock(t)} / ${clock(m.el.duration)}`;
       $('play').textContent = running ? 'Pause' : 'Play'; $('play').setAttribute('aria-label', running ? 'Pause preview' : 'Play preview');
+      m.el.muted = false; m.el.volume = +$('volume').value/100;
     }
     syncPreviewVideos(t,running);
     if (!m) return;
@@ -241,10 +249,21 @@
     setLayers(next); report('Recipe loaded. Relink any image or video layers before exporting.');
   }
 
-  function formats() { return isVideo() ? WMVideo.formats() : imageFormats; }
+  function formats() {
+    if (!isVideo()) return imageFormats;
+    const all = WMVideo.formats();
+    // A video-only codec string silently drops an added audio track, so when the
+    // user asks to keep source audio only offer formats that can actually carry it.
+    return $('audio').checked ? all.filter(f => f.audio !== false) : all;
+  }
   function refreshExport(reset = false) {
-    if (reset || !$('format').options.length) {
-      const options = formats(); $('format').replaceChildren(...options.map(f => new Option(f.label,f.mime)));
+    const options = formats();
+    const current = $('format').value;
+    const signature = options.map(f => f.mime).join('|');
+    if (reset || signature !== $('format').dataset.signature) {
+      $('format').replaceChildren(...options.map(f => new Option(f.label,f.mime)));
+      $('format').dataset.signature = signature;
+      if (options.some(f => f.mime === current)) $('format').value = current;
       if (!options.length) $('format').append(new Option('Not supported',''));
     }
     $('videoSettings').hidden = !isVideo();
@@ -425,7 +444,7 @@
   listen('play','click',()=>{ const v=state.media?.el; if (!isVideo() || !v || state.busy) return; if(v.paused){ if(v.ended) v.currentTime=0; v.play().catch(fail); } else v.pause(); });
   listen('scrub','input',e=>{ if (isVideo() && state.media && !state.busy) { state.media.el.currentTime=+e.target.value; schedule(); } });
   for(const id of ['client','project']) listen(id,'input',schedule);
-  for(const id of ['format','quality']) listen(id,'input',()=>refreshExport());
+  for(const id of ['format','quality','audio']) listen(id,'input',()=>refreshExport());
   listen('exportOne','click',()=>void exportOne().catch(fail)); listen('exportBatch','click',()=>void exportBatch().catch(fail));
   listen('cancel','click',()=>{ state.busy?.abort(); report('Canceling export…'); });
   addEventListener('resize',schedule);

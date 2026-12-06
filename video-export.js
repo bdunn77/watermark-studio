@@ -20,16 +20,19 @@
       if (typeof window === 'undefined') return [];
       if (!window.MediaRecorder || typeof window.MediaRecorder.isTypeSupported !== 'function') return [];
       if (typeof HTMLCanvasElement === 'undefined' || !HTMLCanvasElement.prototype || typeof HTMLCanvasElement.prototype.captureStream !== 'function') return [];
-      const out = [], seen = new Set();
+      // Deduplicate by container extension, but prefer an audio-capable codec
+      // string for that container. Otherwise the picker can offer a video-only
+      // MP4 while "Keep source audio" is checked, silently dropping the sound.
+      const byExt = new Map();
       for (const f of candidates) {
-        if (seen.has(f.ext)) continue;
         let ok = false;
         try { ok = window.MediaRecorder.isTypeSupported(f.mime); } catch { ok = false; }
         if (!ok) continue;
-        seen.add(f.ext);
-        out.push({mime:f.mime,ext:f.ext,label:f.label});
+        const entry = {mime:f.mime,ext:f.ext,label:f.label,audio:audioCapable(f.mime)};
+        const prev = byExt.get(f.ext);
+        if (!prev || (!prev.audio && entry.audio)) byExt.set(f.ext, entry);
       }
-      return out;
+      return [...byExt.values()];
     } catch { return []; }
   }
 
