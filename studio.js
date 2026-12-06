@@ -51,7 +51,14 @@
   async function openAsset(file, kind, isSource = false) {
     const url = URL.createObjectURL(file);
     const el = kind === 'video' ? document.createElement('video') : new Image();
-    const close = () => { if (kind === 'video') { el.pause(); el.removeAttribute('src'); el.load(); } else el.removeAttribute('src'); URL.revokeObjectURL(url); };
+    const frameEvents = ['seeked','loadeddata','canplay'];
+    const close = () => {
+      if (kind === 'video') {
+        for (const event of frameEvents) el.removeEventListener(event,schedule);
+        el.pause(); el.removeAttribute('src'); el.load();
+      } else el.removeAttribute('src');
+      URL.revokeObjectURL(url);
+    };
     try {
       if (kind === 'video') {
         el.preload = 'auto';
@@ -72,7 +79,26 @@
       });
       const width = el.videoWidth || el.naturalWidth, height = el.videoHeight || el.naturalHeight;
       if (!width || !height || (kind === 'video' && (!Number.isFinite(el.duration) || el.duration <= 0))) throw new Error(`No usable ${kind} track in ${file.name}.`);
-      return {el,width,height,close};
+      const asset = {el,width,height,close};
+      if (kind === 'video' && !isSource) {
+        // Photos always use the first decoded frame. Video previews keep a
+        // separate last-good frame so a seek can't make the layer disappear.
+        const scale = Math.min(1,1400/Math.max(width,height));
+        const poster = Object.assign(document.createElement('canvas'),{width:Math.max(1,Math.round(width*scale)),height:Math.max(1,Math.round(height*scale))});
+        const preview = Object.assign(document.createElement('canvas'),{width:poster.width,height:poster.height});
+        const posterCtx = poster.getContext('2d'), previewCtx = preview.getContext('2d');
+        posterCtx.drawImage(el,0,0,poster.width,poster.height);
+        previewCtx.drawImage(poster,0,0);
+        let capturedTime = el.currentTime;
+        Object.assign(asset,{poster,preview,updatePreview() {
+          if (el.seeking || el.readyState < 2 || el.currentTime === capturedTime) return;
+          previewCtx.clearRect(0,0,preview.width,preview.height);
+          previewCtx.drawImage(el,0,0,preview.width,preview.height);
+          capturedTime = el.currentTime;
+        }});
+        for (const event of frameEvents) el.addEventListener(event,schedule);
+      }
+      return asset;
     } catch (err) { close(); throw err; }
   }
 
@@ -184,7 +210,7 @@
     const folder = {file,asset:m,source:m.el,mediaName:file.name};
     if (existing) { releaseLayer(existing); Object.assign(existing,folder); refreshInspector(); paint(); }
     else if (!addLayer(request.kind,{...folder,name:stem(file.name).slice(0,60)})) { m.close(); return; }
-    report(`${file.name} linked.${request.kind === 'video' && !isVideo() ? ' Video marks animate on video sources.' : ''}`);
+    report(`${file.name} linked.${request.kind === 'video' && !isVideo() ? ' Photos use the first frame; videos play the layer on a loop.' : ''}`);
   }
   function moveLayer(delta, target = null) {
     const l = target || selected();
@@ -205,7 +231,7 @@
     (el && !el.disabled ? el : row.querySelector('.pick'))?.focus();
   }
   function visibleLayers(list, video) {
-    return list.filter(l => l.visible && (video || l.kind !== 'video')).map(l => video ? l : {...l,start:0,end:null});
+    return list.filter(l => l.visible).map(l => video ? l : {...l,start:0,end:null,source:l.kind === 'video' ? l.asset?.poster : l.source});
   }
 
   function schedule() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(); }); }
@@ -219,10 +245,11 @@
       const target = (t-l.start)%v.duration;
       const distance = Math.abs(v.currentTime-target);
       if (!v.seeking && distance > (running ? .16 : .025)) {
-        v.addEventListener('seeked',schedule,{once:true}); v.currentTime = target;
+        v.currentTime = target;
       }
       if (running && v.paused) v.play().catch(() => {});
       if (!running && !v.paused) v.pause();
+      l.asset.updatePreview();
     }
   }
   function paint() {
@@ -232,7 +259,12 @@
     $('transport').hidden = !(v && m); $('compare').disabled = !m;
     $('compare').setAttribute('aria-pressed',String(state.compare)); $('compare').textContent = state.compare ? 'Show watermarked' : 'Show original';
     canvas.hidden = !m; $('empty').hidden = !!m;
-    $('hint').textContent = !v && state.layers.some(l => l.visible && l.kind === 'video') ? 'Video watermark layers are excluded from photo previews and exports.' : 'In Anchor mode, drag on the preview to position the selected layer.';
+    const videoLayer = selected()?.kind === 'video' ? selected() : null;
+    const dragHint = 'In Anchor mode, drag on the preview to position the selected layer.';
+    $('hint').textContent = state.compare ? 'Showing the original. Select “Show watermarked” to preview layers.'
+      : videoLayer && !videoLayer.source ? 'Relink this video layer to see it in the preview.'
+      : videoLayer?.visible && v && (t < videoLayer.start || (videoLayer.end != null && t >= videoLayer.end)) ? 'This layer is outside its time range. Scrub to its start time or change Layer timing.'
+      : !v && m && state.layers.some(l => l.visible && l.kind === 'video') ? `Photos use the first frame of video layers. ${dragHint}` : dragHint;
     if (v && m) {
       $('scrub').value = t; $('clock').textContent = `${clock(t)} / ${clock(m.el.duration)}`;
       $('play').textContent = running ? 'Pause' : 'Play'; $('play').setAttribute('aria-label', running ? 'Pause preview' : 'Play preview');
@@ -244,7 +276,8 @@
     const scale = Math.min(Math.max(1,box.clientWidth-16)/m.width,Math.max(1,box.clientHeight-16)/m.height,1400/Math.max(m.width,m.height));
     const width = Math.max(1,Math.round(m.width*scale)), height = Math.max(1,Math.round(m.height*scale));
     if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
-    WMRender.draw(ctx,m.el,state.compare ? [] : visibleLayers(state.layers,v),t,vars);
+    const layers = state.compare ? [] : visibleLayers(state.layers,v);
+    WMRender.draw(ctx,m.el,v ? layers.map(l => l.kind === 'video' ? {...l,source:l.asset?.preview} : l) : layers,t,vars);
     if (running) schedule();
   }
 

@@ -120,8 +120,7 @@ clipboard, and adjust the layers on the right.
 - **No HEIC on most browsers.** Convert first if you shoot iPhone-native.
 - **Proof labels are visible, not forensic.** Anyone who reads this README knows where
   the label is. That's the point: it's a deterrent and a reference, not a tracker.
-- **Video watermark layers are excluded from photo exports.** A moving logo has no
-  meaning on a still, and the UI says so.
+- **Photos use the first frame of video watermark layers.** The layer only animates on a video source.
 
 ---
 
