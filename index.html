@@ -5,21 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="An offline photo and video watermark editor with reusable recipes and personalized client proofs.">
 <title>Watermark Studio</title>
-<link rel="stylesheet" href="studio.css?v=5">
+<link rel="stylesheet" href="studio.css?v=6">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=5" defer></script>
+<script src="studio.js?v=6" defer></script>
 </head>
 <body>
 <header class="top">
-  <div><h1>Watermark Studio<span class="version"> 2.0</span></h1><p class="sub">Private photo and video proofs</p></div>
+  <div><h1>Watermark Studio<span class="version"> 2.0</span></h1><p class="sub">Private photo and video proofs <span class="help"><button type="button" class="help-trigger" aria-label="Help: Quick start" aria-describedby="help-quick">?</button><span id="help-quick" class="help-tip" role="tooltip" hidden><strong>Quick start</strong><span>1. Add a photo or video under Source media.</span><span>2. Keep the default proof or add a Text, Image, or Video layer. Select it to customize the look.</span><span>3. Check the preview, then choose Download export. Your original stays untouched.</span></span></span></p></div>
   <span class="badge">● Offline · no uploads</span>
 </header>
 <main class="workspace" id="workspace">
   <aside class="stack" aria-label="Sources and layers">
     <section class="card">
-      <h2>Source media</h2>
+      <h2>Source media <span class="help"><button type="button" class="help-trigger" aria-label="Help: Add media" aria-describedby="help-source">?</button><span id="help-source" class="help-tip" role="tooltip" hidden><strong>Add media</strong><span>Choose, drop, or paste a photo, or choose a video. Add multiple photos for a batch. Use Current source to switch between files.</span></span></span></h2>
       <button class="drop" id="sourceDrop" type="button">Add photos or a video <small>Choose files or drag them here</small></button>
       <input type="file" id="sourceInput" accept="image/*,video/*,.mov,.m4v,.mkv" multiple hidden>
       <label id="sourcePicker" hidden>Current source <select id="sourceSelect"></select></label>
@@ -27,25 +27,25 @@
       <p id="sourceInfo" class="muted">Select multiple photos to process them as a batch.</p>
     </section>
     <section class="card">
-      <h2>Layers</h2>
+      <h2>Layers <span class="help"><button type="button" class="help-trigger" aria-label="Help: Manage layers" aria-describedby="help-layers">?</button><span id="help-layers" class="help-tip" role="tooltip" hidden><strong>Manage layers</strong><span>Select a layer to edit it. Use On/Off to show or hide it, and ↑/↓ to reorder it. The top row draws in front.</span><span>A video layer loops silently on a video. On a photo, it uses its first frame.</span></span></span></h2>
       <div class="row wrap add"><button id="addText">+ Text</button><button id="addImage">+ Image</button><button id="addVideo">+ Video</button></div>
       <input type="file" id="layerFile" hidden>
       <p class="muted">Top layers are drawn in front.</p>
       <ul id="layers" class="layers" aria-label="Layers, front to back"></ul>
     </section>
     <section class="card">
-      <h2>Looks</h2>
+      <h2>Looks <span class="help"><button type="button" class="help-trigger" aria-label="Help: Start with a look" aria-describedby="help-looks">?</button><span id="help-looks" class="help-tip" role="tooltip" hidden><strong>Start with a look</strong><span>Choose a preset, then click Replace layers with look. This replaces the current stack. Save a recipe first if you want to reuse your setup.</span></span></span></h2>
       <label class="sr" for="preset">Watermark look</label><select id="preset"><option value="proof">Client Proof · tiled</option><option value="signature">Signature · corner</option><option value="orbit">Orbit · animated</option><option value="credit">Creator Credit · center</option></select>
       <button id="applyPreset" class="wide">Replace layers with look</button>
       <details><summary>Reusable recipes</summary>
-        <p class="muted">Save layer settings as JSON. Images and videos aren’t embedded; relink them after importing.</p>
+        <p class="muted"><span class="help"><button type="button" class="help-trigger" aria-label="Help: Save a reusable recipe" aria-describedby="help-recipes">?</button><span id="help-recipes" class="help-tip" role="tooltip" hidden><strong>Save a reusable recipe</strong><span>Save recipe downloads a settings file. Import it to reuse the layer stack. Relink any images or videos afterward.</span></span></span> Save layer settings as JSON. Images and videos aren’t embedded; relink them after importing.</p>
         <div class="row wrap"><button id="saveRecipe">Save recipe</button><button id="openRecipe">Import recipe</button></div>
         <input id="recipeFile" hidden type="file" accept=".json,application/json">
       </details>
     </section>
   </aside>
   <section class="stage" aria-label="Preview">
-    <div class="stagebar"><h2>Preview</h2><div class="row wrap"><span id="proofCode" class="badge" title="A visible reference label, not hidden tracking or authentication"></span><button id="compare" aria-pressed="false">Show original</button></div></div>
+    <div class="stagebar"><h2>Preview <span class="help"><button type="button" class="help-trigger" aria-label="Help: Check your watermark" aria-describedby="help-preview">?</button><span id="help-preview" class="help-tip" role="tooltip" hidden><strong>Check your watermark</strong><span>Use Show original to compare; it does not change your export. To move an Anchor layer, drag it on the preview. For video, press Play or scrub to check timing.</span></span></span></h2><div class="row wrap"><span id="proofCode" class="badge" title="A visible reference label, not hidden tracking or authentication"></span><button id="compare" aria-pressed="false">Show original</button></div></div>
     <div class="viewport" id="viewport">
       <div class="empty" id="empty">Add a photo or video to start.<small>Changes are applied to the export, not to the original.</small></div>
       <canvas id="preview" aria-label="Watermark preview. Drag to move the selected anchored layer; position controls are also available." hidden></canvas>
@@ -53,14 +53,14 @@
     <div id="transport" class="transport" hidden><button id="play" aria-label="Play preview">Play</button><label class="sr" for="scrub">Preview time</label><input id="scrub" type="range" min="0" max="1" value="0" step="0.001"><output id="clock">0:00 / 0:00</output><label class="sr" for="volume">Preview volume</label><input id="volume" type="range" min="0" max="100" value="100" step="1" title="Preview volume"></div>
     <p class="muted stagehint" id="hint">Select a layer, then drag on the preview to position it in Anchor mode.</p>
     <section class="card proofcard">
-      <div class="section-title"><h2>Proof Studio</h2><span class="badge">Personalized</span></div>
+      <div class="section-title"><h2>Proof Studio <span class="help"><button type="button" class="help-trigger" aria-label="Help: Personalize a proof" aria-describedby="help-proof">?</button><span id="help-proof" class="help-tip" role="tooltip" hidden><strong>Personalize a proof</strong><span>Type {client} or {proof} into a text layer. The app substitutes the recipient’s name or a visible reference code.</span><span>For a photo batch, enter one recipient per line and click Download proof ZIP.</span></span></span></h2><span class="badge">Personalized</span></div>
       <p class="muted">Add <code>{client}</code>, <code>{project}</code>, <code>{file}</code>, <code>{date}</code> or <code>{proof}</code> to a text layer. Each recipient gets a distinct visible proof label.</p>
       <div class="pair"><label>Client / recipient <input type="text" id="client" maxlength="100" placeholder="e.g. Jamie"></label><label>Project <input type="text" id="project" maxlength="100" placeholder="e.g. Family portraits"></label></div>
       <details id="recipientDetails"><summary>Photo batch · multiple recipients</summary><label>One recipient per line <textarea id="recipients" rows="3" maxlength="4000" placeholder="Jamie&#10;Morgan"></textarea></label><p class="muted">Export one ZIP with a copy per photo and recipient. Add a visible <code>{client}</code> or <code>{proof}</code> token so the copies differ.</p></details>
     </section>
   </section>
   <aside class="stack" aria-label="Layer properties and export">
-    <section class="card" id="inspector"><div class="section-title"><h2>Customize layer</h2><span id="layerTag" class="badge">None</span></div>
+    <section class="card" id="inspector"><div class="section-title"><h2>Customize layer <span class="help"><button type="button" class="help-trigger" aria-label="Help: Customize the selected layer" aria-describedby="help-customize">?</button><span id="help-customize" class="help-tip" role="tooltip" hidden><strong>Customize the selected layer</strong><span>Anchor places one mark; Repeat tiles it; Orbit moves it on video. Change Size, Opacity, or Angle and watch the preview.</span><span>If an image or video says Not linked, use Replace / relink media to reconnect the file.</span></span></span></h2><span id="layerTag" class="badge">None</span></div>
       <p class="muted" id="noLayer">Add a layer or choose one on the left.</p>
       <div id="layerControls" hidden>
         <label>Layer name <input id="layerName" type="text" maxlength="60"></label>
@@ -79,16 +79,17 @@
           <label>Outline (% of font size) <input data-prop="outlineWidth" id="outlineWidth" type="number" min="0" max="20" step="0.5"></label>
           <div class="row wrap"><label class="check"><input data-prop="shadow" id="shadow" type="checkbox"> Shadow</label><label class="check"><input data-prop="plate" id="plate" type="checkbox"> Dark backing</label></div>
         </details>
-        <details id="timing" hidden><summary>Layer timing</summary><div class="pair"><label>Appears at (s) <input data-prop="start" id="start" type="number" min="0" max="36000" step="0.1"></label><label>Disappears at (s) <input data-prop="end" id="end" type="number" min="0" max="36000" step="0.1" placeholder="To end"></label></div><p class="muted">Times are measured from the start of the source, even when trimming. Video layers loop silently.</p></details>
+        <details id="timing" hidden><summary>Layer timing</summary><div class="pair"><label>Appears at (s) <input data-prop="start" id="start" type="number" min="0" max="36000" step="0.1"></label><label>Disappears at (s) <input data-prop="end" id="end" type="number" min="0" max="36000" step="0.1" placeholder="To end"></label></div><p class="muted"><span class="help"><button type="button" class="help-trigger" aria-label="Help: Set when a layer appears" aria-describedby="help-timing">?</button><span id="help-timing" class="help-tip" role="tooltip" hidden><strong>Set when a layer appears</strong><span>Open Layer timing and enter the source-video time when this layer should appear. Leave Disappears at blank to keep it on until the end. Trimming the export does not reset these times.</span></span></span> Times are measured from the start of the source, even when trimming. Video layers loop silently.</p></details>
         <div class="row wrap actions"><button id="raise" title="Move layer forward" aria-label="Move layer forward">↑</button><button id="lower" title="Move layer backward" aria-label="Move layer backward">↓</button><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>
       </div>
     </section>
     <section class="card" id="exportPanel">
-      <h2>Export</h2>
+      <h2>Export <span class="help"><button type="button" class="help-trigger" aria-label="Help: Download a copy" aria-describedby="help-export">?</button><span id="help-export" class="help-tip" role="tooltip" hidden><strong>Download a copy</strong><span>Pick a supported format and size, then click Download export. To make a smaller client proof, choose a shorter Long edge.</span><span>Video exports run in real time. Keep this tab visible until the download starts.</span></span></span></h2>
       <fieldset id="exportSettings"><legend class="sr">Export settings</legend>
         <div class="pair"><label>Format <select id="format"></select></label><label>Long edge <select id="edge"><option value="0">Original</option><option value="3840">3840 px</option><option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option></select></label></div>
         <label id="qualityRow">Quality <input id="quality" type="range" min="25" max="100" value="90"><output id="qualityValue">90%</output></label>
         <div id="videoSettings" hidden>
+          <div class="help-label">Video trimming <span class="help"><button type="button" class="help-trigger" aria-label="Help: Trim a video" aria-describedby="help-trim">?</button><span id="help-trim" class="help-tip" role="tooltip" hidden><strong>Trim a video</strong><span>Scrub to a frame, then click Set start here or Set end here. You can also type times in seconds. Leave the end blank to export to the end of the source.</span></span></span></div>
           <div class="pair"><label>Trim start (s) <input id="trimStart" type="number" min="0" value="0" step="any" aria-describedby="trimHint"></label><label>Trim end (s) <input id="trimEnd" type="number" min="0" placeholder="To end" step="any" aria-describedby="trimHint"></label></div>
           <div class="pair"><button id="setTrimStart" type="button" title="Set trim start to the current preview time">Set start here</button><button id="setTrimEnd" type="button" title="Set trim end to the current preview time">Set end here</button></div>
           <p class="muted" id="trimHint" aria-live="polite"></p>

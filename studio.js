@@ -20,6 +20,54 @@
   const safe = name => String(name).normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '-').replace(/^[. ]+|[. ]+$/g,'').slice(0,85) || 'proof';
   const abortCheck = signal => { if (signal.aborted) throw new DOMException('Export canceled','AbortError'); };
 
+  // One help bubble at a time. Hover, keyboard focus and tap share the same text.
+  let activeHelp = null, helpTimer = 0, pinnedHelp = false;
+  function positionHelp() {
+    if (!activeHelp) return;
+    const {button,tip} = activeHelp;
+    const rect = button.getBoundingClientRect(), margin = 12, gap = 5;
+    if (!button.getClientRects().length || rect.bottom < 0 || rect.top > innerHeight) {
+      hideHelp(); return;
+    }
+    const below = innerHeight-rect.bottom-gap-margin;
+    const above = rect.top-gap-margin;
+    tip.style.maxHeight = '';
+    const placeBelow = tip.offsetHeight <= below || below >= above;
+    tip.style.maxHeight = `${Math.max(32,placeBelow ? below : above)}px`;
+    tip.style.left = `${clamp(rect.left,margin,innerWidth-tip.offsetWidth-margin)}px`;
+    tip.style.top = `${placeBelow ? rect.bottom+gap : Math.max(margin,rect.top-gap-tip.offsetHeight)}px`;
+  }
+  function hideHelp() {
+    clearTimeout(helpTimer);
+    if (activeHelp) activeHelp.tip.hidden = true;
+    activeHelp = null; pinnedHelp = false;
+  }
+  for (const wrap of document.querySelectorAll('.help')) {
+    const button = wrap.querySelector('.help-trigger'), tip = wrap.querySelector('.help-tip');
+    const show = () => {
+      clearTimeout(helpTimer);
+      if (activeHelp?.button !== button) {
+        hideHelp(); activeHelp = {button,tip}; tip.hidden = false;
+      }
+      positionHelp();
+    };
+    wrap.addEventListener('pointerenter',e=>{ if(e.pointerType === 'mouse') show(); });
+    wrap.addEventListener('pointerleave',e=>{
+      if (e.pointerType !== 'mouse' || activeHelp?.button !== button || pinnedHelp || button.matches(':focus-visible')) return;
+      helpTimer = setTimeout(hideHelp,180);
+    });
+    button.addEventListener('focus',()=>{ if(button.matches(':focus-visible')) show(); });
+    button.addEventListener('blur',()=>{ if(activeHelp?.button === button && !wrap.matches(':hover')) hideHelp(); });
+    button.addEventListener('click',()=>{
+      if (activeHelp?.button === button && pinnedHelp) hideHelp();
+      else { show(); if (activeHelp) pinnedHelp = true; }
+    });
+  }
+  document.addEventListener('pointerdown',e=>{ if(activeHelp && !activeHelp.button.parentElement.contains(e.target)) hideHelp(); });
+  document.addEventListener('keydown',e=>{ if(e.key === 'Escape' && activeHelp) hideHelp(); });
+  addEventListener('resize',positionHelp);
+  addEventListener('scroll',positionHelp,true);
+
   function report(message, error = false) {
     $('status').textContent = message;
     $('status').dataset.error = error;
