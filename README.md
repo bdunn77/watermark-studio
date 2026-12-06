@@ -3,7 +3,11 @@
 A watermark editor for photos **and** videos that runs entirely in your browser.
 Nothing is uploaded. No account, no build step, no server.
 
+![Watermark Studio demo](demo.gif)
+
 Open `index.html` and you're working.
+
+**[Try it live →](https://bdunn77.github.io/watermark-studio/)**
 
 ---
 

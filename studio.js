@@ -108,7 +108,7 @@
     const m = state.media;
     $('sourceInfo').textContent = m ? `${m.width} × ${m.height} · ${isVideo() ? clock(m.el.duration) : 'Photo'} · ${options.length} source${options.length === 1 ? '' : 's'}` : state.pending ? 'Decoding source…' : options.length ? 'Pick another file or replace the unsupported source.' : 'Select multiple photos to process them as a batch.';
   }
-  
+
   function releaseLayer(layer) { layer.asset?.close(); }
   function setLayers(next) {
     state.layers.forEach(releaseLayer); state.layers = next; state.selected = next.at(-1)?.id ?? null;
@@ -124,7 +124,7 @@
       const li = document.createElement('li'), pick = document.createElement('button'), eye = document.createElement('button');
       pick.className = 'pick'; pick.textContent = l.name || 'Untitled'; pick.title = `${l.kind}: ${l.name}`;
       pick.setAttribute('aria-current',String(l.id === state.selected));
-      pick.onclick = () => { state.selected = l.id; refreshLayers(); refreshInspector(); paint(); }; 
+      pick.onclick = () => { state.selected = l.id; refreshLayers(); refreshInspector(); paint(); };
       eye.className = 'eye'; eye.textContent = l.visible ? 'On' : 'Off'; eye.setAttribute('aria-pressed',String(l.visible)); eye.setAttribute('aria-label',`Visibility: ${l.name}`);
       eye.onclick = () => { l.visible = !l.visible; refreshLayers(); paint(); $('layers').querySelectorAll('.eye')[state.layers.length-1-state.layers.indexOf(l)]?.focus(); };
       li.append(pick,eye); return li;
