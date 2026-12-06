@@ -54,6 +54,11 @@ trimmed. Overlay video layers loop silently and independently of the base clip.
 - **Batch proofs** — one photo set × many recipients → a single ZIP, one folder per person
 - Guard rail: multi-recipient export refuses to run unless a visible `{client}` or `{proof}` token is present, so nobody silently sends identical "personalized" proofs
 
+### Persistence
+- Your layers, positioning, client and project fields survive a reload
+- Stored in `localStorage` only — never uploaded, never in a cookie
+- Image and video layers come back with their geometry but need a relink, since browsers cannot retain file handles
+
 ### Recipes
 - Export and import layer setups as JSON
 - Strictly validated on import: schema version, layer count cap, type whitelist, numeric clamps, hex-colour checks, size cap

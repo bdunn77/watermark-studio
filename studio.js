@@ -127,6 +127,7 @@
     refreshLayers(); refreshInspector(); paint(); return l;
   }
   function refreshLayers() {
+    persist();
     $('layers').replaceChildren(...[...state.layers].reverse().map(l => {
       const li = document.createElement('li'), pick = document.createElement('button'), eye = document.createElement('button');
       pick.className = 'pick'; pick.textContent = l.name || 'Untitled'; pick.title = `${l.kind}: ${l.name}`;
@@ -224,6 +225,50 @@
     setTimeout(() => URL.revokeObjectURL(url),30000);
   }
   const recipeProps = ['kind','name','text','visible','layout','blend','x','y','size','opacity','angle','gap','motion','start','end','font','weight','fill','outline','outlineWidth','shadow','plate','mediaName'];
+
+  /* One validator shared by recipe import and session restore, so a corrupt or
+     hostile JSON blob can never inject an out-of-range value or an unknown kind. */
+  function sanitizeLayer(raw) {
+    if (!raw || !['text','image','video'].includes(raw.kind)) throw new Error('Invalid layer.');
+    const l = makeLayer(raw.kind);
+    for (const [k,max] of Object.entries({name:60,text:600,mediaName:255})) if (typeof raw[k] === 'string') l[k] = raw[k].slice(0,max);
+    for (const key of ['visible','shadow','plate']) if (typeof raw[key] === 'boolean') l[key] = raw[key];
+    for (const [key,range] of Object.entries(limits)) if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) l[key] = clamp(raw[key],...range);
+    for (const key of ['layout','blend','font','weight']) if ([...$(key).options].some(o => o.value === raw[key])) l[key] = raw[key];
+    for (const key of ['fill','outline']) if (/^#[a-f0-9]{6}$/i.test(raw[key])) l[key] = raw[key];
+    return l;
+  }
+
+  /* Settings survive a reload. Media files cannot be stored, so image and video
+     layers are restored with their geometry and remembered filename but need a
+     relink — exactly like a recipe. */
+  const STORE = 'wm-studio-v2';
+  let persistTimer = 0;
+  function persist() {
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(STORE, JSON.stringify({
+          layers: state.layers.map(l => Object.fromEntries(recipeProps.map(k => [k,l[k]]))),
+          client: $('client').value, project: $('project').value
+        }));
+      } catch (e) { /* private mode or quota: persistence is optional */ }
+    }, 250);
+  }
+  function restore() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { return false; }
+    if (!saved || !Array.isArray(saved.layers) || !saved.layers.length || saved.layers.length > maxLayers) return false;
+    let next;
+    try { next = saved.layers.map(sanitizeLayer); } catch (e) { return false; }
+    if (typeof saved.client === 'string') $('client').value = saved.client.slice(0,100);
+    if (typeof saved.project === 'string') $('project').value = saved.project.slice(0,100);
+    setLayers(next);
+    const missing = next.filter(l => l.kind !== 'text').length;
+    if (missing) report(`${next.length} layer${next.length === 1 ? '' : 's'} restored. Relink ${missing} media layer${missing === 1 ? '' : 's'} before exporting.`);
+    else report('Your layers were restored from last time.');
+    return true;
+  }
   function saveRecipe() {
     const layers = state.layers.map(l => Object.fromEntries(recipeProps.map(key => [key,l[key]])));
     download(new Blob([JSON.stringify({schema:'watermark-studio/1',layers},null,2)+'\n'],{type:'application/json'}),'watermark-recipe.json');
@@ -235,18 +280,10 @@
     const r = JSON.parse(await file.text());
     if (state.busy) return;
     if (r?.schema !== 'watermark-studio/1' || !Array.isArray(r.layers) || r.layers.length > maxLayers) throw new Error('This is not a supported Watermark Studio recipe.');
-    const next = r.layers.map(raw => {
-      if (!raw || !['text','image','video'].includes(raw.kind)) throw new Error('Invalid layer in recipe.');
-      const l = makeLayer(raw.kind);
-      for (const [k,max] of Object.entries({name:60,text:600,mediaName:255})) if (typeof raw[k] === 'string') l[k] = raw[k].slice(0,max);
-      for (const key of ['visible','shadow','plate']) if (typeof raw[key] === 'boolean') l[key] = raw[key];
-      for (const [key,range] of Object.entries(limits)) if (typeof raw[key] === 'number' && Number.isFinite(raw[key])) l[key] = clamp(raw[key],...range);
-      for (const key of ['layout','blend','font','weight']) if ([...$(key).options].some(o => o.value === raw[key])) l[key] = raw[key];
-      for (const key of ['fill','outline']) if (/^#[a-f0-9]{6}$/i.test(raw[key])) l[key] = raw[key];
-      return l;
-    });
+    let next;
+    try { next = r.layers.map(sanitizeLayer); } catch (e) { throw new Error('Invalid layer in recipe.'); }
     if (state.layers.length && !confirm('Replace your current layers with this recipe?')) return;
-    setLayers(next); report('Recipe loaded. Relink any image or video layers before exporting.');
+    setLayers(next); persist(); report('Recipe loaded. Relink any image or video layers before exporting.');
   }
 
   function formats() {
@@ -412,7 +449,7 @@
   listen('openRecipe','click',()=>$('recipeFile').click());
   listen('recipeFile','change',e=>{ const f=e.target.files[0]; e.target.value=''; void importRecipe(f).catch(fail); });
   listen('layerName','input',e=>{ const l=selected(); if(l){ l.name=e.target.value; refreshLayers(); } });
-  listen('layerText','input',e=>{ const l=selected(); if(l){ l.text=e.target.value; schedule(); } });
+  listen('layerText','input',e=>{ const l=selected(); if(l){ l.text=e.target.value; persist(); schedule(); } });
   for (const field of fields) field.addEventListener('input',()=>{
     const l=selected(); if(!l) return;
     const k=field.dataset.prop;
@@ -421,10 +458,10 @@
       if (k === 'end' && field.value === '' && !field.validity.badInput) l[k]=null;
       else if (Number.isFinite(field.valueAsNumber)) l[k]=clamp(field.valueAsNumber,...limits[k]);
     } else l[k]=field.value;
-    refreshInspector(false); schedule();
+    persist(); refreshInspector(false); schedule();
   });
   for (const field of fields.filter(f=>f.type==='number')) field.addEventListener('change',()=>{ const l=selected(); if(l) field.value=l[field.dataset.prop] ?? ''; });
-  for (const button of document.querySelectorAll('[data-pos]')) button.onclick=()=>{ const l=selected(); if(l){ [l.x,l.y]=button.dataset.pos.split(',').map(Number); refreshInspector(); schedule(); } };
+  for (const button of document.querySelectorAll('[data-pos]')) button.onclick=()=>{ const l=selected(); if(l){ [l.x,l.y]=button.dataset.pos.split(',').map(Number); persist(); refreshInspector(); schedule(); } };
   listen('raise','click',()=>moveLayer(1)); listen('lower','click',()=>moveLayer(-1));
   listen('deleteLayer','click',()=>{ const l=selected(); if(!l) return; releaseLayer(l); state.layers=state.layers.filter(x=>x!==l); state.selected=state.layers.at(-1)?.id ?? null; refreshLayers(); refreshInspector(); paint(); });
   listen('duplicate','click',async()=>{
@@ -443,12 +480,13 @@
   listen('compare','click',()=>{ state.compare=!state.compare; refreshInspector(false); paint(); });
   listen('play','click',()=>{ const v=state.media?.el; if (!isVideo() || !v || state.busy) return; if(v.paused){ if(v.ended) v.currentTime=0; v.play().catch(fail); } else v.pause(); });
   listen('scrub','input',e=>{ if (isVideo() && state.media && !state.busy) { state.media.el.currentTime=+e.target.value; schedule(); } });
-  for(const id of ['client','project']) listen(id,'input',schedule);
+  for(const id of ['client','project']) listen(id,'input',()=>{ persist(); schedule(); });
   for(const id of ['format','quality','audio']) listen(id,'input',()=>refreshExport());
   listen('exportOne','click',()=>void exportOne().catch(fail)); listen('exportBatch','click',()=>void exportBatch().catch(fail));
   listen('cancel','click',()=>{ state.busy?.abort(); report('Canceling export…'); });
   addEventListener('resize',schedule);
   document.addEventListener('visibilitychange',()=>{ if(document.hidden && state.busy && isVideo()){ state.busy.abort(); report('Video export canceled because the tab lost visibility.'); } });
   if (!window.WMRender || !window.WMVideo) { report('The editor files are incomplete. Unzip all files and reopen index.html.',true); return; }
-  setLayers(looks.proof()); refreshSources(); refreshExport(true);
+  if (!restore()) setLayers(looks.proof());
+  refreshSources(); refreshExport(true);
 })();

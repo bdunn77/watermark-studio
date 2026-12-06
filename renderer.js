@@ -209,6 +209,15 @@
         width: boxW,
         height: boxH,
         paint: function () {
+          // The font set during measurement is undone by the enclosing
+          // ctx.restore() before paint() ever runs, which silently fell back to
+          // the canvas default 10px font and made the mark size-invariant.
+          // Re-apply every text state property here, at draw time.
+          ctx.font = makeFont(layer, px);
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.lineJoin = 'round';
+          ctx.lineWidth = outlineW;
           if (plate) {
             ctx.fillStyle = plateColor;
             ctx.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
