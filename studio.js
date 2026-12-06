@@ -133,9 +133,26 @@
       pick.className = 'pick'; pick.textContent = l.name || 'Untitled'; pick.title = `${l.kind}: ${l.name}`;
       pick.setAttribute('aria-current',String(l.id === state.selected));
       pick.onclick = () => { state.selected = l.id; refreshLayers(); refreshInspector(); paint(); };
+
+      // The list shows front-to-back, so "forward" (toward the viewer) is +1
+      // in state order and is unavailable once the layer is already on top.
+      const mkMove = (label, title, delta, disabled) => {
+        const b = document.createElement('button');
+        b.className = 'move'; b.textContent = label;
+        b.title = `${title} — ${l.name}`;
+        b.setAttribute('aria-label', `${title}: ${l.name}`);
+        b.disabled = disabled;
+        b.onclick = ev => { ev.stopPropagation(); moveLayer(delta, l); };
+        return b;
+      };
+      const front = state.layers.indexOf(l) === state.layers.length - 1;
+      const back = state.layers.indexOf(l) === 0;
+      const up = mkMove('↑','Bring forward', 1, front);
+      const down = mkMove('↓','Send backward',-1, back);
+
       eye.className = 'eye'; eye.textContent = l.visible ? 'On' : 'Off'; eye.setAttribute('aria-pressed',String(l.visible)); eye.setAttribute('aria-label',`Visibility: ${l.name}`);
       eye.onclick = () => { l.visible = !l.visible; refreshLayers(); paint(); $('layers').querySelectorAll('.eye')[state.layers.length-1-state.layers.indexOf(l)]?.focus(); };
-      li.append(pick,eye); return li;
+      li.append(pick,up,down,eye); return li;
     }));
   }
   function refreshInspector(populate = true) {
@@ -169,11 +186,23 @@
     else if (!addLayer(request.kind,{...folder,name:stem(file.name).slice(0,60)})) { m.close(); return; }
     report(`${file.name} linked.${request.kind === 'video' && !isVideo() ? ' Video marks animate on video sources.' : ''}`);
   }
-  function moveLayer(delta) {
-    const i = state.layers.indexOf(selected()), j = i + delta;
-    if (i < 0 || j < 0 || j >= state.layers.length) return;
+  function moveLayer(delta, target = null) {
+    const l = target || selected();
+    const i = state.layers.indexOf(l), j = i + delta;
+    if (!l || i < 0 || j < 0 || j >= state.layers.length) return;
     [state.layers[i],state.layers[j]] = [state.layers[j],state.layers[i]];
-    refreshLayers(); refreshInspector(false); paint();
+    state.selected = l.id;                    // reordering keeps the layer selected
+    refreshLayers(); refreshInspector(); paint();
+    focusMove(l.id, delta > 0 ? 0 : 1);      // keep keyboard/mouse focus on the same arrow
+  }
+  /* After a reorder the list is rebuilt, so focus would fall back to <body>.
+     Put it back on the same arrow of the same layer, or on the row picker. */
+  function focusMove(id, which) {
+    const row = $('layers').children[state.layers.length - 1 - state.layers.findIndex(l => l.id === id)];
+    if (!row) return;
+    const arrows = row.querySelectorAll('.move');
+    const el = arrows[which];
+    (el && !el.disabled ? el : row.querySelector('.pick'))?.focus();
   }
   function visibleLayers(list, video) {
     return list.filter(l => l.visible && (video || l.kind !== 'video')).map(l => video ? l : {...l,start:0,end:null});
