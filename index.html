@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="An offline photo and video watermark editor with reusable recipes and personalized client proofs.">
+<title>Watermark Studio</title>
+<link rel="stylesheet" href="studio.css">
+<script src="renderer.js" defer></script>
+<script src="video-export.js" defer></script>
+<script src="studio.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div><h1>Watermark Studio<span class="version"> 2.0</span></h1><p class="sub">Private photo and video proofs</p></div>
+  <span class="badge">● Offline · no uploads</span>
+</header>
+<main class="workspace" id="workspace">
+  <aside class="stack" aria-label="Sources and layers">
+    <section class="card">
+      <h2>Source media</h2>
+      <button class="drop" id="sourceDrop" type="button">Add photos or a video <small>Choose files or drag them here</small></button>
+      <input type="file" id="sourceInput" accept="image/*,video/*,.mov,.m4v,.mkv" multiple hidden>
+      <label id="sourcePicker" hidden>Current source <select id="sourceSelect"></select></label>
+      <button id="sourceClear" class="quiet" hidden>Clear sources</button>
+      <p id="sourceInfo" class="muted">Select multiple photos to process them as a batch.</p>
+    </section>
+    <section class="card">
+      <h2>Layers</h2>
+      <div class="row wrap add"><button id="addText">+ Text</button><button id="addImage">+ Image</button><button id="addVideo">+ Video</button></div>
+      <input type="file" id="layerFile" hidden>
+      <p class="muted">Top layers are drawn in front.</p>
+      <ul id="layers" class="layers" aria-label="Layers, front to back"></ul>
+    </section>
+    <section class="card">
+      <h2>Looks</h2>
+      <label class="sr" for="preset">Watermark look</label><select id="preset"><option value="proof">Client Proof · tiled</option><option value="signature">Signature · corner</option><option value="orbit">Orbit · animated</option><option value="credit">Creator Credit · center</option></select>
+      <button id="applyPreset" class="wide">Replace layers with look</button>
+      <details><summary>Reusable recipes</summary>
+        <p class="muted">Save layer settings as JSON. Images and videos aren’t embedded; relink them after importing.</p>
+        <div class="row wrap"><button id="saveRecipe">Save recipe</button><button id="openRecipe">Import recipe</button></div>
+        <input id="recipeFile" hidden type="file" accept=".json,application/json">
+      </details>
+    </section>
+  </aside>
+  <section class="stage" aria-label="Preview">
+    <div class="stagebar"><h2>Preview</h2><div class="row wrap"><span id="proofCode" class="badge" title="A visible reference label, not hidden tracking or authentication"></span><button id="compare" aria-pressed="false">Show original</button></div></div>
+    <div class="viewport" id="viewport">
+      <div class="empty" id="empty">Add a photo or video to start.<small>Changes are applied to the export, not to the original.</small></div>
+      <canvas id="preview" aria-label="Watermark preview. Drag to move the selected anchored layer; position controls are also available." hidden></canvas>
+    </div>
+    <div id="transport" class="transport" hidden><button id="play" aria-label="Play preview">Play</button><label class="sr" for="scrub">Preview time</label><input id="scrub" type="range" min="0" max="1" value="0" step="0.001"><output id="clock">0:00 / 0:00</output></div>
+    <p class="muted stagehint" id="hint">Select a layer, then drag on the preview to position it in Anchor mode.</p>
+    <section class="card proofcard">
+      <div class="section-title"><h2>Proof Studio</h2><span class="badge">Personalized</span></div>
+      <p class="muted">Add <code>{client}</code>, <code>{project}</code>, <code>{file}</code>, <code>{date}</code> or <code>{proof}</code> to a text layer. Each recipient gets a distinct visible proof label.</p>
+      <div class="pair"><label>Client / recipient <input type="text" id="client" maxlength="100" placeholder="e.g. Jamie"></label><label>Project <input type="text" id="project" maxlength="100" placeholder="e.g. Family portraits"></label></div>
+      <details id="recipientDetails"><summary>Photo batch · multiple recipients</summary><label>One recipient per line <textarea id="recipients" rows="3" maxlength="4000" placeholder="Jamie&#10;Morgan"></textarea></label><p class="muted">Export one ZIP with a copy per photo and recipient. Add a visible <code>{client}</code> or <code>{proof}</code> token so the copies differ.</p></details>
+    </section>
+  </section>
+  <aside class="stack" aria-label="Layer properties and export">
+    <section class="card" id="inspector"><div class="section-title"><h2>Customize layer</h2><span id="layerTag" class="badge">None</span></div>
+      <p class="muted" id="noLayer">Add a layer or choose one on the left.</p>
+      <div id="layerControls" hidden>
+        <label>Layer name <input id="layerName" type="text" maxlength="60"></label>
+        <label id="textRow">Text <textarea id="layerText" rows="3" maxlength="600"></textarea></label>
+        <div id="mediaRow" hidden><p class="muted" id="mediaLabel"></p><button id="replaceMedia">Replace / relink media</button></div>
+        <div class="pair"><label>Placement <select data-prop="layout" id="layout"><option value="anchor">Anchor</option><option value="tile">Repeat</option><option value="orbit">Orbit</option></select></label><label>Blend <select data-prop="blend" id="blend"><option value="source-over">Normal</option><option value="multiply">Multiply</option><option value="screen">Screen</option><option value="overlay">Overlay</option><option value="soft-light">Soft light</option><option value="difference">Difference</option><option value="color-dodge">Color dodge</option></select></label></div>
+        <div class="pair"><label>Size (%) <input data-prop="size" id="size" type="number" min="0.1" max="100" step="0.1"></label><label>Opacity (%) <input data-prop="opacity" id="opacity" type="number" min="0" max="100"></label></div>
+        <div class="pair"><label>Angle (°) <input data-prop="angle" id="angle" type="number" min="-180" max="180"></label><label id="gapRow">Spacing (%) <input data-prop="gap" id="gap" type="number" min="0" max="80"></label><label id="motionRow" hidden>Orbit period (s) <input data-prop="motion" id="motion" type="number" min="1" max="120" step="0.5"></label></div>
+        <div id="anchorRow" hidden>
+          <div class="pair"><label>X center (%) <input data-prop="x" id="x" type="number" min="0" max="100" step="0.1"></label><label>Y center (%) <input data-prop="y" id="y" type="number" min="0" max="100" step="0.1"></label></div>
+          <div class="anchors" aria-label="Quick position"><button data-pos="12,12" aria-label="Top left">↖</button><button data-pos="50,12" aria-label="Top center">↑</button><button data-pos="88,12" aria-label="Top right">↗</button><button data-pos="12,50" aria-label="Middle left">←</button><button data-pos="50,50" aria-label="Center">•</button><button data-pos="88,50" aria-label="Middle right">→</button><button data-pos="12,88" aria-label="Bottom left">↙</button><button data-pos="50,88" aria-label="Bottom center">↓</button><button data-pos="88,88" aria-label="Bottom right">↘</button></div>
+        </div>
+        <details id="typography"><summary>Typography & effects</summary>
+          <div class="pair"><label>Font <select data-prop="font" id="font"><option value="system-ui">Sans serif</option><option value="Georgia">Serif</option><option value="monospace">Monospace</option><option value="Impact">Display</option></select></label><label>Weight <select data-prop="weight" id="weight"><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="900">Black</option></select></label></div>
+          <div class="pair"><label>Text color <input data-prop="fill" id="fill" type="color"></label><label>Outline color <input data-prop="outline" id="outline" type="color"></label></div>
+          <label>Outline (% of font size) <input data-prop="outlineWidth" id="outlineWidth" type="number" min="0" max="20" step="0.5"></label>
+          <div class="row wrap"><label class="check"><input data-prop="shadow" id="shadow" type="checkbox"> Shadow</label><label class="check"><input data-prop="plate" id="plate" type="checkbox"> Dark backing</label></div>
+        </details>
+        <details id="timing" hidden><summary>Layer timing</summary><div class="pair"><label>Appears at (s) <input data-prop="start" id="start" type="number" min="0" max="36000" step="0.1"></label><label>Disappears at (s) <input data-prop="end" id="end" type="number" min="0" max="36000" step="0.1" placeholder="To end"></label></div><p class="muted">Times are measured from the start of the source, even when trimming. Video layers loop silently.</p></details>
+        <div class="row wrap actions"><button id="raise" title="Move layer forward" aria-label="Move layer forward">↑</button><button id="lower" title="Move layer backward" aria-label="Move layer backward">↓</button><button id="duplicate">Duplicate</button><button id="deleteLayer" class="danger">Delete</button></div>
+      </div>
+    </section>
+    <section class="card" id="exportPanel">
+      <h2>Export</h2>
+      <fieldset id="exportSettings"><legend class="sr">Export settings</legend>
+        <div class="pair"><label>Format <select id="format"></select></label><label>Long edge <select id="edge"><option value="0">Original</option><option value="3840">3840 px</option><option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option></select></label></div>
+        <label id="qualityRow">Quality <input id="quality" type="range" min="25" max="100" value="90"><output id="qualityValue">90%</output></label>
+        <div id="videoSettings" hidden>
+          <div class="pair"><label>Trim start (s) <input id="trimStart" type="number" min="0" value="0" step="0.1"></label><label>Trim end (s) <input id="trimEnd" type="number" min="0" placeholder="To end" step="0.1"></label></div>
+          <div class="pair"><label>FPS cap <select id="fps"><option>24</option><option selected>30</option><option>60</option></select></label><label class="check audio"><input id="audio" type="checkbox" checked> Keep source audio</label></div>
+          <p class="muted">Recording runs in real time. Keep this tab in the foreground. Output formats depend on your browser.</p>
+        </div>
+      </fieldset>
+      <div class="export-buttons"><button id="exportOne" class="primary wide" disabled>Download export</button><button id="exportBatch" class="wide" hidden disabled>Download proof ZIP</button><button id="cancel" class="wide" hidden>Cancel export</button></div>
+      <progress id="progress" max="1" value="0" aria-label="Export progress" hidden></progress>
+    </section>
+  </aside>
+</main>
+<footer><p id="status" role="status" aria-live="polite">Ready. Your originals stay on this device.</p></footer>
+<noscript>Enable JavaScript to use this offline editor.</noscript>
+</body>
+</html>

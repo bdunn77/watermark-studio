@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>video-export harness</title></head>
+<body>
+<pre id="out">running…</pre>
+<video id="preview" style="display:none"></video>
+<script src="../video-export.js"></script>
+<script src="fixtures.js"></script>
+<script>
+(() => {
+  'use strict';
+  const out = document.getElementById('out');
+  const log = (...a) => { out.textContent += a.join(' ') + '\n'; };
+  const b64File = ({name,type,b64}) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new File([bytes],name,{type});
+  };
+  const source = b64File(window.WMFixtures.source);
+  const logo = b64File(window.WMFixtures.logo);
+  const results = [];
+  const record = (name, ok, detail) => { results.push({name,ok,detail}); log((ok?'PASS':'FAIL')+' - '+name+(detail?' :: '+detail:'')); };
+
+  const draw = (ctx,base,layers,t) => {
+    const w = ctx.canvas.width, h = ctx.canvas.height;
+    ctx.save(); ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,w,h);
+    if (base && base.readyState >= 2) ctx.drawImage(base,0,0,w,h);
+    for (const l of layers) {
+      if (!l.source) continue;
+      if (t < (l.start ?? 0) || t >= (l.end ?? Infinity)) continue;
+      if (l.source.readyState !== undefined && l.source.readyState < 2) continue;
+      const sw = l.source.videoWidth || l.source.width, sh = l.source.videoHeight || l.source.height;
+      if (!sw || !sh) continue;
+      const dw = w * 0.25, dh = dw * sh / sw;
+      ctx.drawImage(l.source, w - dw - 8, h - dh - 8, dw, dh);
+    }
+    ctx.restore();
+    ctx.save(); ctx.setTransform(1,0,0,1,0,0); ctx.globalCompositeOperation='destination-over'; ctx.fillStyle='#000'; ctx.fillRect(0,0,w,h); ctx.restore();
+  };
+
+  const pick = ext => window.WMVideo.formats().find(f => f.ext === ext);
+
+  (async () => {
+    let tapes = 0;
+    try {
+      const list = window.WMVideo.formats();
+      record('formats() shape', Array.isArray(list) && list.every(f => f && typeof f.mime === 'string' && f.mime && typeof f.ext === 'string' && f.ext && typeof f.label === 'string'), JSON.stringify(list));
+      if (!list.length) { log('no formats in this browser; aborting real encode tests'); return finish(); }
+
+      const fm = pick('webm') || list[0];
+
+      // 1. plain real export, no audio
+      {
+        const ctl = new AbortController();
+        let lastProgress = -1, progressCalls = 0;
+        const out1 = await window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:0,end:1,format:fm,quality:0.6,audio:false,layers:[],signal:ctl.signal,
+          onProgress:p => { lastProgress = p; progressCalls++; }, render:draw});
+        record('real export (no audio) returned blob', out1 && out1.blob instanceof Blob && out1.blob.size > 0, `size=${out1?.blob?.size} type=${out1?.blob?.type} ext=${out1?.ext}`);
+        record('returned ext matches blob type', out1.ext === ({'video/webm':'webm','video/mp4':'mp4'}[out1.blob.type.split(';')[0]]), `${out1.ext} / ${out1.blob.type}`);
+        record('blob type has no codecs parameter', !String(out1.blob.type).includes('codecs='), out1.blob.type);
+        record('progress ended at 1 with calls', progressCalls > 1 && lastProgress === 1, `calls=${progressCalls} last=${lastProgress}`);
+        tapes++;
+      }
+
+      // 2. trim honours the requested range
+      {
+        const out2 = await window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:2,end:3,format:fm,quality:0.5,audio:false,layers:[],render:draw});
+        const probe = document.createElement('video');
+        const url = URL.createObjectURL(out2.blob);
+        probe.src = url; probe.muted = true;
+        // MediaRecorder WebM carries no duration metadata: duration reads
+        // Infinity until a seek forces the browser to index the cluster.
+        const dur = await new Promise((res,rej) => {
+          probe.addEventListener('loadeddata', () => { try { probe.currentTime = 1e6; } catch {} });
+          probe.addEventListener('durationchange', () => { if (Number.isFinite(probe.duration)) res(probe.duration); });
+          probe.addEventListener('error', () => rej(new Error('probe decode failed')));
+          setTimeout(() => res(probe.duration),8000);
+          probe.src = url;
+        }).catch(e => e);
+        URL.revokeObjectURL(url);
+        record('1s trim yields ~1s clip', typeof dur === 'number' && dur > 0.5 && dur < 1.8, 'duration='+dur);
+        tapes++;
+      }
+
+      // 3. video watermark layer, real decoder, loops
+      {
+        const out3 = await window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:0,end:1.5,format:fm,quality:0.5,audio:false,
+          layers:[{kind:'video',file:logo,source:null,visible:true,start:0,end:null,opacity:100,x:100,y:100,size:24}],render:draw});
+        record('export with video watermark layer', out3.blob.size > 0, 'size='+out3.blob.size);
+        tapes++;
+      }
+
+      // 4. preview element never mutated
+      {
+        const el = document.getElementById('preview');
+        const before = {src:el.getAttribute('src'), muted:el.muted, paused:el.paused, currentTime:el.currentTime};
+        await window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:0,end:0.6,format:fm,quality:0.5,audio:false,layers:[],render:draw});
+        const after = {src:el.getAttribute('src'), muted:el.muted, paused:el.paused, currentTime:el.currentTime};
+        record('preview element untouched', JSON.stringify(before) === JSON.stringify(after), JSON.stringify({before,after}));
+      }
+
+      // 5. cancellation mid-export
+      {
+        const ctl = new AbortController();
+        const p = window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:0,end:3,format:fm,quality:0.5,audio:false,layers:[],signal:ctl.signal,render:draw});
+        setTimeout(() => ctl.abort(), 350);
+        let err = null;
+        try { await p; } catch (e) { err = e; }
+        record('abort rejects with AbortError', !!err && err.name === 'AbortError', err ? err.name+': '+err.message : 'resolved instead of rejecting');
+      }
+
+      // 6. audio requested on a file with no audio track -> explicit error
+      {
+        let err = null;
+        try {
+          await window.WMVideo.exportClip({file:logo,width:96,height:64,fps:15,start:0,end:0.5,format:fm,quality:0.5,audio:true,layers:[],render:draw});
+        } catch (e) { err = e; }
+        record('explicit error when source has no audio track', !!err && /audio/i.test(err.message), err ? err.message : 'silently succeeded');
+      }
+
+      // 7. audio kept through Web Audio when the file really has audio
+      {
+        let err = null, info = '';
+        try {
+          const out7 = await window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:0,end:1,format:fm,quality:0.5,audio:true,layers:[],render:draw});
+          info = 'size='+out7.blob.size;
+        } catch (e) { err = e; }
+        record('audio export either works or fails explicitly', !err || /audio|activate/i.test(err.message), err ? err.message : info);
+      }
+
+      // 8. file-specific decode error
+      {
+        let err = null;
+        try { await window.WMVideo.exportClip({file:new File([new Uint8Array([1,2,3,4,5])],'broken.webm',{type:'video/webm'}),width:160,height:90,fps:15,start:0,end:1,format:fm,quality:0.5,audio:false,layers:[],render:draw}); }
+        catch (e) { err = e; }
+        record('broken file gives a file-specific error', !!err && /broken\.webm/.test(err.message), err ? err.message : 'no error');
+      }
+
+      // 9. trim beyond duration
+      {
+        let err = null;
+        try { await window.WMVideo.exportClip({file:source,width:160,height:90,fps:15,start:0,end:99,format:fm,quality:0.5,audio:false,layers:[],render:draw}); }
+        catch (e) { err = e; }
+        record('out-of-range trim rejected', !!err && /outside the source/i.test(err.message), err ? err.message : 'no error');
+      }
+    } catch (e) {
+      record('harness crashed', false, e && (e.stack || e.message));
+    }
+    finish();
+    function finish() {
+      const passed = results.filter(r => r.ok).length;
+      log(`\nSUMMARY ${passed}/${results.length} passed, real encodes: ${tapes}`);
+      window.__HARNESS = {done:true,passed,total:results.length,encodes:tapes,results};
+    }
+  })();
+})();
+</script>
+</body></html>
