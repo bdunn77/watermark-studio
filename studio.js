@@ -6,7 +6,7 @@
   const canvas = $('preview'), ctx = canvas.getContext('2d');
   const fields = [...document.querySelectorAll('[data-prop]')];
   const imageFormats = [{mime:'image/jpeg',ext:'jpg',label:'JPEG'}, {mime:'image/png',ext:'png',label:'PNG'}, {mime:'image/webp',ext:'webp',label:'WebP'}].filter(f => document.createElement('canvas').toDataURL(f.mime).startsWith('data:'+f.mime+';'));
-  const limits = {x:[0,100],y:[0,100],size:[1,100],opacity:[0,100],angle:[-180,180],gap:[0,80],motion:[1,120],outlineWidth:[0,20],start:[0,36000],end:[0,36000]};
+  const limits = {x:[0,100],y:[0,100],size:[0.1,100],opacity:[0,100],angle:[-180,180],gap:[0,80],motion:[1,120],outlineWidth:[0,20],start:[0,36000],end:[0,36000]};
   const clamp = (v, low, high) => Math.max(low, Math.min(high,v));
   const state = {sources:[], current:-1, media:null, layers:[], selected:null, compare:false, pending:false, busy:null};
   const maxLayers = 16;
@@ -105,8 +105,9 @@
   async function switchSource(index) {
     const request = ++sourceRequest;
     state.media?.close(); state.media = null; state.current = index; state.compare = false;
-    $('trimStart').value = 0; $('trimEnd').value = '';
     const entry = source();
+    $('trimStart').value = entry?.trim?.start ?? '0';
+    $('trimEnd').value = entry?.trim?.end ?? '';
     state.pending = Boolean(entry);
     refreshSources(); refreshInspector(); refreshExport(true); paint();
     if (!entry) return;
@@ -143,22 +144,22 @@
   }
 
   function releaseLayer(layer) { layer.asset?.close(); }
-  function setLayers(next) {
+  function setLayers(next, save = true) {
     state.layers.forEach(releaseLayer); state.layers = next; state.selected = next.at(-1)?.id ?? null;
-    refreshLayers(); refreshInspector(); paint();
+    refreshLayers(save); refreshInspector(); paint();
   }
   function addLayer(kind, values = {}) {
     if (state.layers.length >= maxLayers) { report(`This project already has ${maxLayers} layers.`,true); return null; }
     const l = makeLayer(kind,values); state.layers.push(l); state.selected = l.id;
     refreshLayers(); refreshInspector(); paint(); return l;
   }
-  function refreshLayers() {
-    persist();
+  function refreshLayers(save = true) {
+    if (save) persist();
     $('layers').replaceChildren(...[...state.layers].reverse().map(l => {
       const li = document.createElement('li'), pick = document.createElement('button'), eye = document.createElement('button');
       pick.className = 'pick'; pick.textContent = l.name || 'Untitled'; pick.title = `${l.kind}: ${l.name}`;
       pick.setAttribute('aria-current',String(l.id === state.selected));
-      pick.onclick = () => { state.selected = l.id; refreshLayers(); refreshInspector(); paint(); };
+      pick.onclick = () => { state.selected = l.id; refreshLayers(false); refreshInspector(); paint(); };
 
       // The list shows front-to-back, so "forward" (toward the viewer) is +1
       // in state order and is unavailable once the layer is already on top.
@@ -208,7 +209,7 @@
     const existing = state.layers.find(l => l.id === request.id);
     if (request.id !== null && !existing) { m.close(); return; }
     const folder = {file,asset:m,source:m.el,mediaName:file.name};
-    if (existing) { releaseLayer(existing); Object.assign(existing,folder); refreshInspector(); paint(); }
+    if (existing) { releaseLayer(existing); Object.assign(existing,folder); persist(); refreshInspector(); paint(); }
     else if (!addLayer(request.kind,{...folder,name:stem(file.name).slice(0,60)})) { m.close(); return; }
     report(`${file.name} linked.${request.kind === 'video' && !isVideo() ? ' Photos use the first frame; videos play the layer on a loop.' : ''}`);
   }
@@ -308,27 +309,31 @@
   let persistTimer = 0;
   function persist() {
     clearTimeout(persistTimer);
-    persistTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(STORE, JSON.stringify({
-          layers: state.layers.map(l => Object.fromEntries(recipeProps.map(k => [k,l[k]]))),
-          client: $('client').value, project: $('project').value
-        }));
-      } catch (e) { /* private mode or quota: persistence is optional */ }
-    }, 250);
+    persistTimer = setTimeout(flushSave,250);
+  }
+  function flushSave() {
+    if (!persistTimer) return;
+    clearTimeout(persistTimer);
+    persistTimer = 0;
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        layers: state.layers.map(l => Object.fromEntries(recipeProps.map(k => [k,l[k]]))),
+        client: $('client').value, project: $('project').value
+      }));
+    } catch { /* private mode or quota: persistence is optional */ }
   }
   function restore() {
     let saved;
     try { saved = JSON.parse(localStorage.getItem(STORE) || 'null'); } catch (e) { return false; }
-    if (!saved || !Array.isArray(saved.layers) || !saved.layers.length || saved.layers.length > maxLayers) return false;
+    if (!saved || !Array.isArray(saved.layers) || saved.layers.length > maxLayers) return false;
     let next;
     try { next = saved.layers.map(sanitizeLayer); } catch (e) { return false; }
     if (typeof saved.client === 'string') $('client').value = saved.client.slice(0,100);
     if (typeof saved.project === 'string') $('project').value = saved.project.slice(0,100);
-    setLayers(next);
+    setLayers(next,false);
     const missing = next.filter(l => l.kind !== 'text').length;
     if (missing) report(`${next.length} layer${next.length === 1 ? '' : 's'} restored. Relink ${missing} media layer${missing === 1 ? '' : 's'} before exporting.`);
-    else report('Your layers were restored from last time.');
+    else report(next.length ? 'Your layers were restored from last time.' : 'Your empty layer stack was restored.');
     return true;
   }
   function saveRecipe() {
@@ -345,9 +350,29 @@
     let next;
     try { next = r.layers.map(sanitizeLayer); } catch (e) { throw new Error('Invalid layer in recipe.'); }
     if (state.layers.length && !confirm('Replace your current layers with this recipe?')) return;
-    setLayers(next); persist(); report('Recipe loaded. Relink any image or video layers before exporting.');
+    setLayers(next); report('Recipe loaded. Relink any image or video layers before exporting.');
   }
 
+  function trimRange(duration) {
+    const first = $('trimStart'), last = $('trimEnd');
+    const start = first.value === '' ? 0 : first.valueAsNumber;
+    const end = last.value === '' ? duration : last.valueAsNumber;
+    if (first.validity.badInput || last.validity.badInput || !(start >= 0 && end > start && end <= duration)) {
+      return {error:'Trim start must be before trim end, within the source duration.'};
+    }
+    if (end - start < 0.05) return {error:'Choose a trim range of at least 0.05 seconds.'};
+    return {start,end};
+  }
+  const formatSeconds = seconds => Number(seconds.toFixed(3)).toString();
+  function updateTrim(id) {
+    if (!isVideo() || !source() || state.busy) return;
+    if (id && state.media) {
+      // Floor to milliseconds so a point at the very end never exceeds duration.
+      $(id).value = formatSeconds(Math.floor(time()*1000)/1000);
+    }
+    source().trim = {start:$('trimStart').value,end:$('trimEnd').value};
+    refreshExport();
+  }
   function formats() {
     if (!isVideo()) return imageFormats;
     const all = WMVideo.formats();
@@ -368,7 +393,12 @@
     $('videoSettings').hidden = !isVideo();
     $('recipientDetails').hidden = isVideo();
     $('exportBatch').hidden = isVideo();
-    $('exportOne').disabled = !state.media || state.pending || !!state.busy || !$('format').value;
+    const video = isVideo() && state.media;
+    const range = video ? trimRange(state.media.el.duration) : null;
+    $('trimHint').textContent = range?.error ?? (range ? `Clip length: ${formatSeconds(range.end-range.start)} s. Export runs in real time.` : 'Load a video to set its trim range.');
+    $('trimHint').dataset.error = Boolean(range?.error);
+    $('setTrimStart').disabled = $('setTrimEnd').disabled = !video || !!state.busy;
+    $('exportOne').disabled = !state.media || state.pending || !!state.busy || !$('format').value || Boolean(range?.error);
     $('exportBatch').disabled = !!state.busy || !state.sources.some(e => e.kind === 'image');
     $('qualityRow').hidden = $('format').value === 'image/png';
     $('qualityValue').textContent = $('quality').value+'%';
@@ -406,7 +436,7 @@
     },format.mime,quality));
   }
   function opts() {
-    return {format:formats().find(f => f.mime === $('format').value), edge:+$('edge').value, quality:+$('quality').value/100, client:$('client').value.trim(), project:$('project').value.trim(), date:today(), layers:state.layers.map(l => ({...l})), fps:+$('fps').value,audio:$('audio').checked,start:+$('trimStart').value,end:$('trimEnd').value === '' ? null : +$('trimEnd').value};
+    return {format:formats().find(f => f.mime === $('format').value), edge:+$('edge').value, quality:+$('quality').value/100, client:$('client').value.trim(), project:$('project').value.trim(), date:today(), layers:state.layers.map(l => ({...l})), fps:+$('fps').value,audio:$('audio').checked};
   }
   function startJob() {
     const controller = new AbortController(); state.busy = controller;
@@ -422,6 +452,8 @@
     if (state.busy || !state.media) return;
     const entry = source(), m = state.media, settings = opts();
     if (!settings.format) throw new Error('No suitable output format in this browser.');
+    const range = entry.kind === 'video' ? trimRange(m.el.duration) : null;
+    if (range?.error) throw new Error(range.error);
     const signal = startJob();
     report(`Exporting ${entry.file.name}…`);
     try {
@@ -429,10 +461,9 @@
       if (entry.kind === 'video') {
         const vars = personVars(entry,settings.client,settings.project,settings.date);
         const layers = usableLayers(settings.layers,entry,vars);
-        const end = settings.end ?? m.el.duration;
-        if (!(settings.start >= 0 && end > settings.start && end <= m.el.duration)) throw new Error('Trim times must be in order and within the source duration.');
-        if (!layers.some(l => l.start < end && (l.end ?? Infinity) > settings.start)) throw new Error('No visible watermark overlaps the selected trim range.');
-        out = await WMVideo.exportClip({file:entry.file,...dimensions(m,settings.edge,true),fps:settings.fps,start:settings.start,end,format:settings.format,quality:settings.quality,audio:settings.audio,layers,signal,onProgress:p => $('progress').value = p,render:(context,base,exportLayers,t) => WMRender.draw(context,base,exportLayers,t,vars)});
+        const {start,end} = range;
+        if (!layers.some(l => l.start < end && (l.end ?? Infinity) > start)) throw new Error('No visible watermark overlaps the selected trim range.');
+        out = await WMVideo.exportClip({file:entry.file,...dimensions(m,settings.edge,true),fps:settings.fps,start,end,format:settings.format,quality:settings.quality,audio:settings.audio,layers,signal,onProgress:p => $('progress').value = p,render:(context,base,exportLayers,t) => WMRender.draw(context,base,exportLayers,t,vars)});
       } else out = await photoBlob(m,entry,settings,settings.client);
       abortCheck(signal);
       const name = `${safe(stem(entry.file.name))}-proof.${out.ext}`;
@@ -536,19 +567,27 @@
       if (!addLayer(kind,{...values,name:(l.name+' copy').slice(0,60),asset:asset || null,source:asset?.el || null})) asset?.close();
     } catch(err) { asset?.close(); fail(err); }
   });
-  function position(e) { const l=selected(); if(!l || state.busy || state.compare || l.layout!=='anchor') return; const r=canvas.getBoundingClientRect(); l.x=+clamp((e.clientX-r.left)/r.width*100,0,100).toFixed(1); l.y=+clamp((e.clientY-r.top)/r.height*100,0,100).toFixed(1); $('x').value=l.x; $('y').value=l.y; schedule(); }
+  function position(e) { const l=selected(); if(!l || state.busy || state.compare || l.layout!=='anchor') return; const r=canvas.getBoundingClientRect(); l.x=+clamp((e.clientX-r.left)/r.width*100,0,100).toFixed(1); l.y=+clamp((e.clientY-r.top)/r.height*100,0,100).toFixed(1); $('x').value=l.x; $('y').value=l.y; persist(); schedule(); }
   canvas.onpointerdown=e=>{ if (e.button===0 && !state.busy && selected()?.layout==='anchor' && !state.compare) { canvas.setPointerCapture(e.pointerId); position(e); } };
   canvas.onpointermove=e=>{ if (canvas.hasPointerCapture(e.pointerId)) position(e); };
   listen('compare','click',()=>{ state.compare=!state.compare; refreshInspector(false); paint(); });
   listen('play','click',()=>{ const v=state.media?.el; if (!isVideo() || !v || state.busy) return; if(v.paused){ if(v.ended) v.currentTime=0; v.play().catch(fail); } else v.pause(); });
   listen('scrub','input',e=>{ if (isVideo() && state.media && !state.busy) { state.media.el.currentTime=+e.target.value; schedule(); } });
   for(const id of ['client','project']) listen(id,'input',()=>{ persist(); schedule(); });
+  for (const id of ['trimStart','trimEnd']) listen(id,'input',()=>updateTrim());
+  listen('setTrimStart','click',()=>updateTrim('trimStart'));
+  listen('setTrimEnd','click',()=>updateTrim('trimEnd'));
   for(const id of ['format','quality','audio']) listen(id,'input',()=>refreshExport());
   listen('exportOne','click',()=>void exportOne().catch(fail)); listen('exportBatch','click',()=>void exportBatch().catch(fail));
   listen('cancel','click',()=>{ state.busy?.abort(); report('Canceling export…'); });
   addEventListener('resize',schedule);
-  document.addEventListener('visibilitychange',()=>{ if(document.hidden && state.busy && isVideo()){ state.busy.abort(); report('Video export canceled because the tab lost visibility.'); } });
+  addEventListener('pagehide',flushSave);
+  document.addEventListener('visibilitychange',()=>{
+    if (!document.hidden) return;
+    flushSave();
+    if (state.busy && isVideo()) { state.busy.abort(); report('Video export canceled because the tab lost visibility.'); }
+  });
   if (!window.WMRender || !window.WMVideo) { report('The editor files are incomplete. Unzip all files and reopen index.html.',true); return; }
-  if (!restore()) setLayers(looks.proof());
+  if (!restore()) setLayers(looks.proof(),false);
   refreshSources(); refreshExport(true);
 })();

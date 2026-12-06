@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="An offline photo and video watermark editor with reusable recipes and personalized client proofs.">
 <title>Watermark Studio</title>
-<link rel="stylesheet" href="studio.css?v=3">
+<link rel="stylesheet" href="studio.css?v=5">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=4" defer></script>
+<script src="studio.js?v=5" defer></script>
 </head>
 <body>
 <header class="top">
@@ -89,9 +89,11 @@
         <div class="pair"><label>Format <select id="format"></select></label><label>Long edge <select id="edge"><option value="0">Original</option><option value="3840">3840 px</option><option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option></select></label></div>
         <label id="qualityRow">Quality <input id="quality" type="range" min="25" max="100" value="90"><output id="qualityValue">90%</output></label>
         <div id="videoSettings" hidden>
-          <div class="pair"><label>Trim start (s) <input id="trimStart" type="number" min="0" value="0" step="0.1"></label><label>Trim end (s) <input id="trimEnd" type="number" min="0" placeholder="To end" step="0.1"></label></div>
+          <div class="pair"><label>Trim start (s) <input id="trimStart" type="number" min="0" value="0" step="any" aria-describedby="trimHint"></label><label>Trim end (s) <input id="trimEnd" type="number" min="0" placeholder="To end" step="any" aria-describedby="trimHint"></label></div>
+          <div class="pair"><button id="setTrimStart" type="button" title="Set trim start to the current preview time">Set start here</button><button id="setTrimEnd" type="button" title="Set trim end to the current preview time">Set end here</button></div>
+          <p class="muted" id="trimHint" aria-live="polite"></p>
           <div class="pair"><label>FPS cap <select id="fps"><option>24</option><option selected>30</option><option>60</option></select></label><label class="check audio"><input id="audio" type="checkbox" checked> Keep source audio</label></div>
-          <p class="muted">Recording runs in real time. Keep this tab in the foreground. Output formats depend on your browser.</p>
+          <p class="muted">Scrub the preview and use the buttons above to mark the range. Keep this tab in the foreground during export.</p>
         </div>
       </fieldset>
       <div class="export-buttons"><button id="exportOne" class="primary wide" disabled>Download export</button><button id="exportBatch" class="wide" hidden disabled>Download proof ZIP</button><button id="cancel" class="wide" hidden>Cancel export</button></div>

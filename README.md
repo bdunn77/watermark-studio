@@ -55,9 +55,9 @@ trimmed. Overlay video layers loop silently and independently of the base clip.
 - Guard rail: multi-recipient export refuses to run unless a visible `{client}` or `{proof}` token is present, so nobody silently sends identical "personalized" proofs
 
 ### Persistence
-- Your layers, positioning, client and project fields survive a reload
+- Layer settings (including canvas positioning), client and project fields survive a reload
 - Stored in `localStorage` only — never uploaded, never in a cookie
-- Image and video layers come back with their geometry but need a relink, since browsers cannot retain file handles
+- Image and video layers come back with their geometry but need to be relinked after reload. The app does not save the media itself.
 
 ### Recipes
 - Export and import layer setups as JSON
@@ -67,6 +67,7 @@ trimmed. Overlay video layers loop silently and independently of the base clip.
 ### Export
 - Photos: JPEG, PNG, or WebP at original size or a chosen long edge
 - Video: WebM (VP8/VP9) or MP4 (H.264) where the browser can encode it, with a trim range, FPS cap, quality control, and optional source audio
+- Set video trim points from the preview playhead or enter them directly. Each loaded clip keeps its own trim range while the editor stays open.
 - Size and memory guards with actionable errors instead of a silent tab crash
 
 ---
