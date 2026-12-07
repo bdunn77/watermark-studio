@@ -13,6 +13,8 @@ Version: 2.0
 - Layers: text, image logo, and **animated video layers**
 - Placement: anchor (free position), tile (repeated pattern), orbit (animated, video sources only)
 - Blend modes, opacity, rotation, outline, shadow, backing plate
+- **Custom brand fonts** — upload a WOFF2, WOFF, OTF or TTF; it is registered locally and remembered
+- **EXIF and ICC preservation** — copy camera metadata and the colour profile into JPEG/PNG exports, with orientation reset so photos are not rotated twice
 - Per-recipient proofs: `{client}`, `{project}`, `{file}`, `{date}`, `{proof}` tokens expand per file; batch export produces one ZIP with a folder per recipient
 - Photo export: JPEG, PNG, WebP at original size or a chosen long edge
 - Video export: WebM (VP8/VP9) or MP4 (H.264) when the browser supports encoding, with trim, FPS cap, quality, and optional source audio
@@ -65,7 +67,9 @@ const out = await page.evaluate(async () => {
 | `removeLayer(id)` | Remove one layer, returns boolean |
 | `applyPreset(name)` | `proof`, `signature`, `orbit`, or `credit` |
 | `setProof({client, project, date})` | Set the token values |
-| `exportImage({format, quality, longEdge, client, project, date})` | Resolves `{blob, ext, filename, mime}` |
+| `loadFont(bytes, name)` | Register a brand font from an ArrayBuffer or Blob; resolves the family name |
+| `listFonts()` | Every font family currently available |
+| `exportImage({format, quality, longEdge, client, project, date, preserveMetadata})` | Resolves `{blob, ext, filename, mime}`. Metadata preservation defaults to on |
 | `exportVideo({format, start, end, fps, quality, audio, longEdge, onProgress})` | Resolves `{blob, ext, filename, mime}`. Real-time recording |
 | `exportBatch({recipients, format, quality, longEdge})` | Resolves `{blob, ext, filename, count}` — a ZIP |
 | `reset()` | Clear sources, layers, and saved state |
@@ -83,6 +87,8 @@ const out = await page.evaluate(async () => {
 - Video encoding availability depends on the browser; `getState().formats.video` lists what is supported
 - Orbit placement requires a video source
 - Tokens expand only `{client}`, `{project}`, `{file}`, `{date}`, `{proof}`; unknown tokens stay literal
+- Fonts are stored in localStorage as base64, capped at 1.5 MB each. Prefer WOFF2, which is usually under 100 KB
+- Metadata preservation covers JPEG and PNG. WebP export carries no EXIF. Orientation is always reset to 1 because pixels are already upright
 
 ## Machine-readable facts
 

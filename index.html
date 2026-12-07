@@ -8,11 +8,11 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23101418%27/%3E%3Ctext x=%2716%27 y=%2723%27 font-family=%27system-ui,sans-serif%27 font-size=%2717%27 font-weight=%27700%27 text-anchor=%27middle%27 fill=%27%23a1f5d8%27%3EW%3C/text%3E%3C/svg%3E">
 <link rel="alternate" type="text/markdown" href="llms.txt" title="Machine-readable summary for AI agents">
 <title>Watermark Studio</title>
-<link rel="stylesheet" href="studio.css?v=11">
+<link rel="stylesheet" href="studio.css?v=12">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=12" defer></script>
+<script src="studio.js?v=13" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -102,6 +102,8 @@
         </div>
         <details id="typography"><summary>Typography & effects</summary>
           <div class="pair"><label>Font <select data-prop="font" id="font"><option value="system-ui">Sans serif</option><option value="Georgia">Serif</option><option value="monospace">Monospace</option><option value="Impact">Display</option></select></label><label>Weight <select data-prop="weight" id="weight"><option value="400">Regular</option><option value="600">Semibold</option><option value="700">Bold</option><option value="900">Black</option></select></label></div>
+          <div class="row wrap fontrow"><button id="fontUpload" type="button" title="Load a brand font from your computer">Upload font</button><span id="fontName" class="muted">WOFF2, WOFF, OTF or TTF · stays on this device</span></div>
+          <input id="fontFile" type="file" accept=".woff2,.woff,.ttf,.otf,font/woff2,font/woff,font/ttf,font/otf" hidden>
           <div class="pair"><label>Text color <input data-prop="fill" id="fill" type="color"></label><label>Outline color <input data-prop="outline" id="outline" type="color"></label></div>
           <label>Outline (% of font size) <input data-prop="outlineWidth" id="outlineWidth" type="number" min="0" max="20" step="0.5"></label>
           <div class="row wrap"><label class="check"><input data-prop="shadow" id="shadow" type="checkbox"> Shadow</label><label class="check"><input data-prop="plate" id="plate" type="checkbox"> Dark backing</label></div>
@@ -115,6 +117,8 @@
       <fieldset id="exportSettings"><legend class="sr">Export settings</legend>
         <div class="pair"><label>Format <select id="format"></select></label><label>Long edge <select id="edge"><option value="0">Original</option><option value="3840">3840 px</option><option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option></select></label></div>
         <label id="qualityRow">Quality <input id="quality" type="range" min="25" max="100" value="90"><output id="qualityValue">90%</output></label>
+        <label class="check metaRow"><input id="preserveMeta" type="checkbox" checked> Keep EXIF camera data and ICC colour profile</label>
+        <p class="muted metaRow" id="metaHint">Copied from your original into the JPEG or PNG. Photos are already straightened, so the orientation tag is reset to avoid double rotation.</p>
         <div id="videoSettings" hidden>
           <div class="help-label">Video trimming <span class="help"><button type="button" class="help-trigger" aria-label="Help: Trim a video" aria-describedby="help-trim">?</button><span id="help-trim" class="help-tip" role="tooltip" hidden><strong>Trim a video</strong><span>Scrub to a frame, then click Set start here or Set end here. You can also type times in seconds. Leave the end blank to export to the end of the source.</span></span></span></div>
           <div class="pair"><label>Trim start (s) <input id="trimStart" type="number" min="0" value="0" step="any" aria-describedby="trimHint"></label><label>Trim end (s) <input id="trimEnd" type="number" min="0" placeholder="To end" step="any" aria-describedby="trimHint"></label></div>

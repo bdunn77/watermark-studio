@@ -35,6 +35,7 @@ not steganography, and not cryptographic proof.
 ### Layers
 - **Text layers** — multiline, any colour, adjustable outline, drop shadow, dark backing plate for legibility on white
 - **Image layers** — PNG logos with transparency, aspect ratio preserved, scalable to 0.1% precision
+- **Custom fonts** — upload a WOFF2, WOFF, OTF or TTF; it becomes a selectable family and is remembered across reloads
 - **Video layers** — an animated logo or motion graphic that plays *inside* your watermark
 - **Blend modes** — normal, multiply, screen, overlay, soft light, difference, color dodge
 - Layer ordering, duplication, and per-layer visibility
@@ -67,6 +68,7 @@ trimmed. Overlay video layers loop silently and independently of the base clip.
 
 ### Export
 - Photos: JPEG, PNG, or WebP at original size or a chosen long edge
+- **EXIF and ICC preservation** for JPEG and PNG — camera metadata and colour profile are copied into the export, with orientation reset so photos are never rotated twice
 - Video: WebM (VP8/VP9) or MP4 (H.264) where the browser can encode it, with a trim range, FPS cap, quality control, and optional source audio
 - Set video trim points from the preview playhead or enter them directly. Each loaded clip keeps its own trim range while the editor stays open.
 - Size and memory guards with actionable errors instead of a silent tab crash

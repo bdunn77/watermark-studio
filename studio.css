@@ -8,3 +8,4 @@
 .help-tip strong{color:var(--accent)}
 
 .agents-note{font-size:.78rem;margin-top:.35rem}.agents-note a{color:var(--accent)}.agents-note code{font-size:.95em}
+.fontrow{align-items:center;gap:.5rem;font-size:.82rem}#fontName{font-size:.8rem}

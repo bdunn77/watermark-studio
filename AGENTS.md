@@ -26,7 +26,8 @@ same constants.
 
 1. `load(...)` a photo or video (File, Blob, ArrayBuffer, or URL).
 2. `setProof({client, project})` if the output needs per-recipient personalization.
-3. `setLayers([...])` or `applyPreset('proof' | 'signature' | 'orbit' | 'credit')`.
+3. Optionally `loadFont(bytes, 'brand.woff2')` to use a house font, then `setLayers([...])`
+   or `applyPreset('proof' | 'signature' | 'orbit' | 'credit')`.
 4. `exportImage(...)` / `exportVideo(...)` / `exportBatch(...)` — each resolves an object with
    a `blob`, `ext`, `filename`, and `mime`. Write the bytes wherever you need them.
 
@@ -53,6 +54,11 @@ same constants.
   `Uint8Array` or base64 and return that, then write the file in your own runtime.
 - **`{proof}` is a visible reference code, not a cryptographic signature.** It identifies which
   recipient a leaked proof came from. Do not describe it as authentication or tracking.
+- **Metadata preservation is on by default for images.** Pass `preserveMetadata: false` to
+  `exportImage` for a stripped file. Camera EXIF and the ICC profile are copied back; the
+  orientation tag is reset to 1 because the pixels are already upright.
+- **Fonts persist in localStorage, capped at 1.5 MB each.** A WOFF2 build is typically under
+  100 KB. `listFonts()` shows what is currently registered.
 
 ## Determinism
 

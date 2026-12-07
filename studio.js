@@ -447,6 +447,210 @@
     a.href = url; a.download = name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url),30000);
   }
+  /* ======================= custom fonts =================================
+     A brand font is the difference between "your app" and "their app".
+     Fonts are registered with the FontFace API and stored in localStorage
+     as base64, so a reload keeps them. Everything stays local and free. */
+  const FONT_STORE = 'wm-studio-font-v1';
+  const MAX_FONT_BYTES = 1500000;          // ~1.5 MB; brand WOFF2 files are far smaller
+  const customFonts = new Map();           // family -> { base64, format }
+
+  const familyFromName = name => {
+    const base = String(name || 'Custom').replace(/\.[^.]+$/, '');
+    const cleaned = base.replace(/[^A-Za-z0-9 _-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 48);
+    return cleaned || 'Custom font';
+  };
+  const fontFormat = name => {
+    const ext = String(name || '').split('.').pop().toLowerCase();
+    return ext === 'woff2' ? 'woff2' : ext === 'woff' ? 'woff'
+      : ext === 'otf' ? 'opentype' : 'truetype';
+  };
+  function toBase64(bytes) {
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) {
+      out += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    }
+    return btoa(out);
+  }
+  function fromBase64(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+  function fontOption(family) {
+    const sel = $('font');
+    if (![...sel.options].some(o => o.value === family)) sel.append(new Option(family, family));
+  }
+  async function registerFont(family, buffer) {
+    const face = new FontFace(family, buffer, { display: 'swap' });
+    await face.load();                       // resolve before any canvas measurement
+    document.fonts.add(face);
+    fontOption(family);
+    return family;
+  }
+  async function installFont(input, name) {
+    const bytes = new Uint8Array(input instanceof ArrayBuffer ? input : await input.arrayBuffer());
+    if (!bytes.length) throw new Error('That font file is empty.');
+    if (bytes.byteLength > MAX_FONT_BYTES) {
+      throw new Error(`That font is ${(bytes.byteLength / 1048576).toFixed(1)} MB; the limit is 1.5 MB. Use a WOFF2 build, which is usually under 100 KB.`);
+    }
+    const family = familyFromName(name);
+    await registerFont(family, bytes.slice(0));
+    customFonts.set(family, { base64: toBase64(bytes), format: fontFormat(name) });
+    saveFonts();
+    const layer = selected();
+    if (layer && layer.kind === 'text') { layer.font = family; refreshInspector(); paint(); persist(); }
+    return family;
+  }
+  function saveFonts() {
+    try {
+      const payload = {};
+      for (const [family, data] of customFonts) payload[family] = data;
+      localStorage.setItem(FONT_STORE, JSON.stringify(payload));
+    } catch { report('Fonts loaded for this session, but too large to remember after a reload.', true); }
+  }
+  async function restoreFonts() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(FONT_STORE) || 'null'); } catch { return; }
+    if (!saved || typeof saved !== 'object') return;
+    for (const [family, data] of Object.entries(saved)) {
+      if (!data || typeof data.base64 !== 'string') continue;
+      try {
+        const bytes = fromBase64(data.base64);
+        if (bytes.byteLength > MAX_FONT_BYTES) continue;
+        await registerFont(family, bytes);
+        customFonts.set(family, { base64: data.base64, format: data.format || 'woff2' });
+      } catch { /* a corrupt entry must never block startup */ }
+    }
+  }
+
+  /* ==================== metadata preservation ===========================
+     Canvas re-encoding drops EXIF and the ICC profile, which is the one
+     complaint a colour-conscious photographer will raise. These helpers copy
+     the useful segments back into the encoded file. The pixels are already
+     upright, so EXIF orientation is reset to 1 to avoid double rotation. */
+  function setExifOrientation(seg, tiff) {
+    const b = seg;
+    if (tiff + 10 > b.length) return;
+    const little = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
+    const big = b[tiff] === 0x4D && b[tiff + 1] === 0x4D;
+    if (!little && !big) return;
+    const u16 = o => little ? (b[o] | (b[o + 1] << 8)) : ((b[o] << 8) | b[o + 1]);
+    const u32 = o => little
+      ? (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0
+      : ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
+    if (u16(tiff + 2) !== 0x2A) return;
+    const ifd = tiff + u32(tiff + 4);
+    if (ifd + 2 > b.length) return;
+    const count = u16(ifd);
+    for (let k = 0; k < count; k++) {
+      const e = ifd + 2 + k * 12;
+      if (e + 12 > b.length) return;
+      if (u16(e) === 0x0112) {                       // Orientation
+        b[e + 8] = little ? 1 : 0;
+        b[e + 9] = little ? 0 : 1;
+        return;
+      }
+    }
+  }
+  function jpegMetaSegments(src) {
+    const found = [];
+    if (src.length < 4 || src[0] !== 0xFF || src[1] !== 0xD8) return found;
+    let i = 2;
+    while (i + 4 <= src.length) {
+      if (src[i] !== 0xFF) { i++; continue; }
+      const marker = src[i + 1];
+      if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD9)) { i += 2; continue; }
+      if (marker === 0xDA) break;                    // start of scan: metadata is behind us
+      const len = (src[i + 2] << 8) | src[i + 3];
+      if (len < 2) break;
+      const end = i + 2 + len;
+      if (end > src.length) break;
+      const isExif = marker === 0xE1 && src[i + 4] === 0x45 && src[i + 5] === 0x78 && src[i + 6] === 0x69 && src[i + 7] === 0x66;
+      const isIcc = marker === 0xE2 && src[i + 4] === 0x49 && src[i + 5] === 0x43 && src[i + 6] === 0x43;
+      if (isExif) {
+        const copy = src.slice(i, end);
+        setExifOrientation(copy, 10);                // FF E1 len len "Exif" -> TIFF at +10
+        found.push(copy);
+      } else if (isIcc) {
+        found.push(src.slice(i, end));
+      }
+      i = end;
+    }
+    return found;
+  }
+  function pngMetaChunks(src) {
+    const found = [];
+    const sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    if (src.length < 8 || sig.some((v, k) => src[k] !== v)) return found;
+    let i = 8;
+    while (i + 12 <= src.length) {
+      const len = ((src[i] << 24) | (src[i + 1] << 16) | (src[i + 2] << 8) | src[i + 3]) >>> 0;
+      const type = String.fromCharCode(src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
+      const end = i + 12 + len;
+      if (end > src.length) break;
+      if (type === 'iCCP' || type === 'eXIf') found.push(src.slice(i, end));
+      if (type === 'IEND') break;
+      i = end;
+    }
+    return found;
+  }
+  /* Chromium's encoder writes its own ICC profile (and sometimes an APP0 only).
+     Splicing the original on top would leave two competing profiles, so the
+     encoder's EXIF/ICC segments are removed first and exactly one of each is
+     inserted from the source file. */
+  function jpegRebuild(src, drop) {
+    const parts = [src.slice(0, 2)];                 // SOI
+    let i = 2;
+    while (i + 4 <= src.length) {
+      if (src[i] !== 0xFF) break;
+      const marker = src[i + 1];
+      if (marker === 0xDA) { parts.push(src.slice(i)); break; }   // SOS + entropy data
+      if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD9)) { parts.push(src.slice(i, i + 2)); i += 2; continue; }
+      const len = (src[i + 2] << 8) | src[i + 3];
+      if (len < 2) { parts.push(src.slice(i)); break; }
+      const end = i + 2 + len;
+      if (end > src.length) { parts.push(src.slice(i)); break; }
+      const exif = marker === 0xE1 && src[i + 4] === 0x45 && src[i + 5] === 0x78 && src[i + 6] === 0x69 && src[i + 7] === 0x66;
+      const icc = marker === 0xE2 && src[i + 4] === 0x49 && src[i + 5] === 0x43 && src[i + 6] === 0x43;
+      if (!((drop.exif && exif) || (drop.icc && icc))) parts.push(src.slice(i, end));
+      i = end;
+    }
+    return parts;
+  }
+  function pngRebuild(src, drop) {
+    const parts = [src.slice(0, 8)];
+    let i = 8;
+    while (i + 12 <= src.length) {
+      const len = ((src[i] << 24) | (src[i + 1] << 16) | (src[i + 2] << 8) | src[i + 3]) >>> 0;
+      const type = String.fromCharCode(src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
+      const end = i + 12 + len;
+      if (end > src.length) { parts.push(src.slice(i)); break; }
+      if (!((drop.icc && type === 'iCCP') || (drop.exif && type === 'eXIf'))) parts.push(src.slice(i, end));
+      i = end;
+      if (type === 'IEND') break;
+    }
+    return parts;
+  }
+
+  async function preserveMetadata(blob, file, mime) {
+    if (!file || (mime !== 'image/jpeg' && mime !== 'image/png')) return blob;
+    try {
+      const src = new Uint8Array(await file.arrayBuffer());
+      const extra = mime === 'image/jpeg' ? jpegMetaSegments(src) : pngMetaChunks(src);
+      if (!extra.length) return blob;
+      const out = new Uint8Array(await blob.arrayBuffer());
+      if (mime === 'image/jpeg') {
+        const parts = jpegRebuild(out, { exif: true, icc: true });
+        return new Blob([parts[0], ...extra, ...parts.slice(1)], { type: mime });
+      }
+      const parts = pngRebuild(out, { exif: true, icc: true });
+      // PNG chunks: signature, then IHDR, then our metadata, then the rest.
+      return new Blob([parts[0], parts[1], ...extra, ...parts.slice(2)], { type: mime });
+    } catch { return blob; }
+  }
+
   const recipeProps = ['kind','name','text','visible','layout','blend','x','y','size','opacity','angle','gap','motion','start','end','font','weight','fill','outline','outlineWidth','shadow','plate','mediaName'];
 
   /* One validator shared by recipe import and session restore, so a corrupt or
@@ -582,6 +786,7 @@
       if (options.some(f => f.mime === current)) $('format').value = current;
       if (!options.length) $('format').append(new Option('Not supported',''));
     }
+    document.querySelectorAll('.metaRow').forEach(e => { e.hidden = isVideo() || !state.media; });
     $('videoSettings').hidden = !isVideo();
     $('recipientDetails').hidden = isVideo();
     $('exportBatch').hidden = isVideo();
@@ -657,7 +862,10 @@
         const {start,end} = range;
         if (!layers.some(l => l.start < end && (l.end ?? Infinity) > start)) throw new Error('No visible watermark overlaps the selected trim range.');
         out = await WMVideo.exportClip({file:entry.file,...dimensions(m,settings.edge,true),fps:settings.fps,start,end,format:settings.format,quality:settings.quality,audio:settings.audio,layers,signal,onProgress:p => $('progress').value = p,render:(context,base,exportLayers,t) => WMRender.draw(context,base,exportLayers,t,vars)});
-      } else out = await photoBlob(m,entry,settings,settings.client);
+      } else {
+        out = await photoBlob(m,entry,settings,settings.client);
+        if ($('preserveMeta').checked) out = { ...out, blob: await preserveMetadata(out.blob, entry.file, settings.format.mime) };
+      }
       abortCheck(signal);
       const name = `${safe(stem(entry.file.name))}-proof.${out.ext}`;
       download(out.blob,name); report(`Download requested: ${name}`);
@@ -698,7 +906,8 @@
           for (const [j,recipient] of recipients.entries()) {
             abortCheck(signal);
             report(`Creating proof ${entries.length+1}/${total}…`);
-            const out = await photoBlob(m,entry,settings,recipient);
+            let out = await photoBlob(m,entry,settings,recipient);
+            if ($('preserveMeta').checked) out = { ...out, blob: await preserveMetadata(out.blob, entry.file, settings.format.mime) };
             bytes += out.blob.size;
             if (bytes > 150*1024*1024) throw new Error('Batch exceeds 150 MiB. Lower the long edge or split into smaller groups.');
             const label = roster.length ? `${j+1}-${safe(recipient)}/` : '';
@@ -716,6 +925,15 @@
   listen('sourceInput','change', e=>{ addSources(e.target.files); e.target.value=''; });
   listen('sourceSelect','change', e=>void switchSource(+e.target.value));
   listen('resetAll','click',resetAll);
+  listen('fontUpload','click',()=>$('fontFile').click());
+  listen('fontFile','change', e=>{
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    installFont(file, file.name)
+      .then(family => { $('fontName').textContent = family + ' · saved on this device'; report(`Font “${family}” loaded.`); })
+      .catch(err => fail(err));
+  });
   listen('sourceClear','click',()=>{ state.sources=[]; void switchSource(-1); report('Sources cleared. Layers kept.'); });
   for (const event of ['dragenter','dragover','dragleave','drop']) document.addEventListener(event,e=>{
     if (!e.dataTransfer?.types.includes('Files')) return;
@@ -797,9 +1015,17 @@
   let apiReadyResolve;
   api.ready = new Promise(resolve => { apiReadyResolve = resolve; });
 
-  const asFile = (data, name) => data instanceof File ? data
-    : data instanceof Blob ? new File([data], name || (data.type.startsWith('video/') ? 'source.mp4' : 'source.png'), {type: data.type || 'application/octet-stream'})
-    : new File([data], name || 'source.bin');
+  const EXT_BY_TYPE = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
+                         'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg',
+                         'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
+  const asFile = (data, name) => {
+    if (data instanceof File) return data;
+    if (data instanceof Blob) {
+      const ext = EXT_BY_TYPE[data.type] || (data.type.startsWith('video/') ? 'mp4' : 'png');
+      return new File([data], name || ('source.' + ext), { type: data.type || 'application/octet-stream' });
+    }
+    return new File([data], name || 'source.bin');
+  };
 
   async function apiLoad(input) {
     if (!input) throw new Error('load() needs a File, Blob, ArrayBuffer or URL.');
@@ -810,6 +1036,9 @@
       const res = await fetch(input);
       if (!res.ok) throw new Error(`Could not download ${input} (HTTP ${res.status}).`);
       const blob = await res.blob();
+      if (!/^(image|video)\//.test(blob.type) && blob.type) {
+        throw new Error(`${input} returned ${blob.type}, not an image or video. Check the URL points at the media file itself.`);
+      }
       const name = input.split('?')[0].split('/').pop() || 'source';
       file = new File([blob], name, { type: blob.type });
     } else if (input instanceof File) {
@@ -886,7 +1115,8 @@
       layers: state.layers.map(l => ({...l}))
     };
     const entry = source();
-    const out = await photoBlob(state.media, entry, settings, options.client ?? $('client').value.trim());
+    let out = await photoBlob(state.media, entry, settings, options.client ?? $('client').value.trim());
+    if (options.preserveMetadata !== false) out = { ...out, blob: await preserveMetadata(out.blob, entry.file, format.mime) };
     return {blob: out.blob, ext: out.ext, filename: `${safe(stem(entry.file.name))}-proof.${out.ext}`, mime: format.mime};
   }
 
@@ -970,9 +1200,14 @@
     exportVideo: apiExportVideo,
     exportBatch: apiExportBatch,
     reset: () => { applyReset(); return true; },
+    loadFont: async (data, name) => {
+      const bytes = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
+      return installFont(bytes, name || 'custom-font.woff2');
+    },
+    listFonts: () => [...new Set([...$('font').options].map(o => o.value))],
     describe: () => Object.freeze({
       name: 'Watermark Studio', version: '2.0',
-      methods: ['load', 'getState', 'setLayers', 'addLayer', 'removeLayer', 'applyPreset', 'setProof', 'exportImage', 'exportVideo', 'exportBatch', 'reset', 'ready'],
+      methods: ['load', 'getState', 'setLayers', 'addLayer', 'removeLayer', 'applyPreset', 'setProof', 'exportImage', 'exportVideo', 'exportBatch', 'reset', 'loadFont', 'listFonts', 'ready'],
       layerFields: recipeProps.concat(['kind']),
       layout: ['anchor', 'tile', 'orbit'],
       tokens: ['client', 'project', 'file', 'date', 'proof']
@@ -981,8 +1216,11 @@
   window.WatermarkStudio = Object.freeze(api);
 
   if (!window.WMRender || !window.WMVideo) { report('The editor files are incomplete. Unzip all files and reopen index.html.',true); return; }
-  if (!restore()) setLayers(looks.proof(),false);
-  refreshSources(); refreshExport(true);
-  apiReadyResolve(window.WatermarkStudio);
-  window.dispatchEvent(new CustomEvent('watermarkstudio:ready'));
+  (async () => {
+    await restoreFonts();                       // custom families must exist before layers resolve
+    if (!restore()) setLayers(looks.proof(),false);
+    refreshSources(); refreshExport(true);
+    apiReadyResolve(window.WatermarkStudio);
+    window.dispatchEvent(new CustomEvent('watermarkstudio:ready'));
+  })();
 })();
