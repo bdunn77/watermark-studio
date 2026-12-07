@@ -89,6 +89,38 @@ Most of this feature set exists somewhere. Three parts don't:
 
 ---
 
+## For AI agents
+
+Everything the UI does is also available programmatically, so an agent never has to click a
+canvas. Load the page, await `window.WatermarkStudio.ready`, then call the API.
+
+```js
+await page.goto('https://bdunn77.github.io/watermark-studio/');
+await page.evaluate(() => window.WatermarkStudio.ready);
+
+await page.evaluate(async () => {
+  const api = window.WatermarkStudio;
+  await api.load(await (await fetch('/photo.jpg')).blob());
+  api.setProof({ client: 'Jamie', project: 'Autumn portraits' });
+  api.setLayers([{ kind: 'text', text: '{client} · {proof}', layout: 'tile', size: 9, opacity: 34 }]);
+  const { blob, filename } = await api.exportImage({ format: 'image/jpeg', quality: 0.9 });
+  return filename;
+});
+```
+
+`describe()` returns the method list, valid layer fields, layouts, and tokens — call it first if
+you are unsure of the contract. `getState()` reports the current source, layers, proof fields,
+and which formats the browser can actually encode.
+
+| Resource | Purpose |
+|---|---|
+| [`llms.txt`](llms.txt) | Capability summary written for language models |
+| [`AGENTS.md`](AGENTS.md) | Integration notes, requirements, and known pitfalls |
+| [`examples/agent-batch.mjs`](examples/agent-batch.mjs) | Runnable Playwright script: one photo, many recipients |
+| [`robots.txt`](robots.txt) | Explicitly allows named AI crawlers |
+
+No network calls are made after load, no telemetry exists, and no API key is required.
+
 ## Quick start
 
 ```

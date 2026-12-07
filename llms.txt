@@ -1,0 +1,98 @@
+# Watermark Studio
+
+> Free, MIT-licensed, offline photo and video watermark editor that runs entirely in the browser. No account, no upload, no server, no build step. Adds text, image, and animated video watermark layers, and produces per-recipient client proofs with visible reference codes.
+
+Canonical URL: https://bdunn77.github.io/watermark-studio/
+Repository: https://github.com/bdunn77/watermark-studio
+License: MIT
+Version: 2.0
+
+## What it does
+
+- Watermark photos (JPEG, PNG, WebP, GIF, AVIF, BMP, SVG) and video (MP4, WebM, MOV, M4V, MKV, OGV, AVI where the browser can decode)
+- Layers: text, image logo, and **animated video layers**
+- Placement: anchor (free position), tile (repeated pattern), orbit (animated, video sources only)
+- Blend modes, opacity, rotation, outline, shadow, backing plate
+- Per-recipient proofs: `{client}`, `{project}`, `{file}`, `{date}`, `{proof}` tokens expand per file; batch export produces one ZIP with a folder per recipient
+- Photo export: JPEG, PNG, WebP at original size or a chosen long edge
+- Video export: WebM (VP8/VP9) or MP4 (H.264) when the browser supports encoding, with trim, FPS cap, quality, and optional source audio
+- Settings persist in localStorage; media must be relinked after reload
+
+## For AI agents
+
+Load `https://bdunn77.github.io/watermark-studio/` in any Chromium-based browser (Playwright, Puppeteer, or the Chrome DevTools Protocol), then call `window.WatermarkStudio` after the `watermarkstudio:ready` event fires.
+
+The API is promise-based and drives the same renderer and encoders as the UI, so output is identical to the buttons. It never opens a native dialog.
+
+### Quick example
+
+```js
+await page.goto('https://bdunn77.github.io/watermark-studio/');
+await page.evaluate(() => window.WatermarkStudio.ready);
+
+// Load media from a File, Blob, ArrayBuffer, or URL
+await page.evaluate(async () => {
+  const res = await fetch('/my-photo.jpg');
+  await window.WatermarkStudio.load(await res.blob());
+});
+
+// Configure a tiled proof carrying the recipient name
+await page.evaluate(() => {
+  window.WatermarkStudio.setProof({ client: 'Jamie', project: 'Autumn portraits' });
+  window.WatermarkStudio.setLayers([
+    { kind: 'text', text: '{client} · {project}', layout: 'tile', size: 9, opacity: 34, angle: -30 },
+    { kind: 'text', text: '{proof}', x: 50, y: 92, size: 3, plate: true }
+  ]);
+});
+
+// Export; the result is a Blob plus a suggested filename
+const out = await page.evaluate(async () => {
+  const r = await window.WatermarkStudio.exportImage({ format: 'image/jpeg', quality: 0.9 });
+  const bytes = new Uint8Array(await r.blob.arrayBuffer());
+  return { filename: r.filename, mime: r.mime, bytes: Array.from(bytes) };
+});
+```
+
+### API surface
+
+| Method | Purpose |
+|---|---|
+| `ready` | Promise that resolves once the editor is initialized |
+| `load(fileOrBlobOrArrayBufferOrUrl)` | Load one photo or video as the source. Resolves `{kind, width, height, duration}` |
+| `getState()` | Current source, layers, proof fields, presets, limits, and available formats |
+| `setLayers(array)` | Replace every layer. Validated and clamped |
+| `addLayer(object)` | Append one layer, returns its id |
+| `removeLayer(id)` | Remove one layer, returns boolean |
+| `applyPreset(name)` | `proof`, `signature`, `orbit`, or `credit` |
+| `setProof({client, project, date})` | Set the token values |
+| `exportImage({format, quality, longEdge, client, project, date})` | Resolves `{blob, ext, filename, mime}` |
+| `exportVideo({format, start, end, fps, quality, audio, longEdge, onProgress})` | Resolves `{blob, ext, filename, mime}`. Real-time recording |
+| `exportBatch({recipients, format, quality, longEdge})` | Resolves `{blob, ext, filename, count}` — a ZIP |
+| `reset()` | Clear sources, layers, and saved state |
+| `describe()` | Machine-readable capability list |
+
+### Layer fields
+
+`kind` (`text` | `image` | `video`), `name`, `text`, `visible`, `layout` (`anchor` | `tile` | `orbit`), `blend`, `x`, `y` (percent, anchor center), `size` (percent of the short edge for text, of frame width for media), `opacity` (0–100), `angle` (degrees), `gap` (tile spacing, percent), `motion` (orbit period, seconds), `start` / `end` (seconds on the source timeline), `font`, `weight`, `fill`, `outline`, `outlineWidth`, `shadow`, `plate`.
+
+### Constraints worth knowing
+
+- Maximum 16 layers; batch limit 100 exports
+- Image and video layers need a `source` object in the UI; through the API, pass media by adding the layer after orienting with `getState()`, or use text layers for pure-programmatic runs
+- Video export is real-time: a 60-second clip takes about 60 seconds, and the tab must stay visible
+- Video encoding availability depends on the browser; `getState().formats.video` lists what is supported
+- Orbit placement requires a video source
+- Tokens expand only `{client}`, `{project}`, `{file}`, `{date}`, `{proof}`; unknown tokens stay literal
+
+## Machine-readable facts
+
+- Runs with zero network calls once loaded; all processing is local
+- No telemetry, no analytics, no cookies beyond `localStorage` for settings
+- Deterministic: the same input, layers, and options produce identical output
+- Static hosting only; no backend or API keys required
+
+## Optional
+
+- README: https://github.com/bdunn77/watermark-studio/blob/main/README.md
+- Agent notes: https://github.com/bdunn77/watermark-studio/blob/main/AGENTS.md
+- Example automation script: https://github.com/bdunn77/watermark-studio/blob/main/examples/agent-batch.mjs

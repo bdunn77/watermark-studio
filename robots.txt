@@ -1,0 +1,37 @@
+# Watermark Studio — free for anyone, including AI agents.
+User-agent: *
+Allow: /
+
+# Named AI crawlers, allowed explicitly so no operator assumes otherwise.
+User-agent: GPTBot
+Allow: /
+
+User-agent: ChatGPT-User
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Claude-Web
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: CCBot
+Allow: /
+
+User-agent: Applebot-Extended
+Allow: /
+
+# Machine-readable entry points for agents
+#   /llms.txt      capability + API summary
+#   /AGENTS.md     integration notes
+#   /sitemap.xml   canonical URLs
+Sitemap: https://bdunn77.github.io/watermark-studio/sitemap.xml

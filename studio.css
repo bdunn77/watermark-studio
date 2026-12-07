@@ -6,3 +6,5 @@
 .help-trigger{display:inline-grid;place-items:center;inline-size:1.6rem;block-size:1.6rem;padding:0;border-radius:50%;color:var(--accent);font-size:.78rem;line-height:1}
 .help-tip{position:fixed;z-index:30;display:grid;gap:.4rem;inline-size:min(20rem,calc(100vw - 24px));overflow:auto;padding:.75rem .85rem;border:1px solid var(--accent);border-radius:10px;background:#19262b;color:var(--text);box-shadow:0 8px 24px #0008;font-size:.85rem;font-weight:400;line-height:1.45;text-align:left;white-space:normal}
 .help-tip strong{color:var(--accent)}
+
+.agents-note{font-size:.78rem;margin-top:.35rem}.agents-note a{color:var(--accent)}.agents-note code{font-size:.95em}

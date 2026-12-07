@@ -499,9 +499,7 @@
   /* Start over. Sources, layers, client details and the saved session all
      return to what a first-time visitor sees. The user's files are never
      touched; only the editor state and the localStorage copy are cleared. */
-  function resetAll() {
-    if (state.busy) { report('Cancel or finish the export before resetting.', true); return; }
-    if (!confirm('Reset everything? This clears your sources, layers, client details and saved settings. Your original files are not touched.')) return;
+  function applyReset() {
     state.sources = [];
     state.compare = false;
     void switchSource(-1);
@@ -518,6 +516,11 @@
     try { localStorage.removeItem(STORE); } catch { /* storage may be blocked */ }
     refreshExport(true);
     paint();
+  }
+  function resetAll() {
+    if (state.busy) { report('Cancel or finish the export before resetting.', true); return; }
+    if (!confirm('Reset everything? This clears your sources, layers, client details and saved settings. Your original files are not touched.')) return;
+    applyReset();
     report('Reset to defaults. Add a photo or video to start again.');
   }
   function saveRecipe() {
@@ -784,7 +787,202 @@
     flushSave();
     if (state.busy && isVideo()) { state.busy.abort(); report('Video export canceled because the tab lost visibility.'); }
   });
+  /* =========================================================================
+     AGENT API — window.WatermarkStudio
+     A promise-based surface for scripts and AI agents. It drives the same
+     state, renderer and encoders as the UI, so output is identical to the
+     button's. Nothing here touches a native dialog.
+     ======================================================================= */
+  const api = {};
+  let apiReadyResolve;
+  api.ready = new Promise(resolve => { apiReadyResolve = resolve; });
+
+  const asFile = (data, name) => data instanceof File ? data
+    : data instanceof Blob ? new File([data], name || (data.type.startsWith('video/') ? 'source.mp4' : 'source.png'), {type: data.type || 'application/octet-stream'})
+    : new File([data], name || 'source.bin');
+
+  async function apiLoad(input) {
+    if (!input) throw new Error('load() needs a File, Blob, ArrayBuffer or URL.');
+    // Always end up with a named File: a bare Blob has no .name, and the
+    // export path derives the output filename from it.
+    let file;
+    if (typeof input === 'string') {
+      const res = await fetch(input);
+      if (!res.ok) throw new Error(`Could not download ${input} (HTTP ${res.status}).`);
+      const blob = await res.blob();
+      const name = input.split('?')[0].split('/').pop() || 'source';
+      file = new File([blob], name, { type: blob.type });
+    } else if (input instanceof File) {
+      file = input;
+    } else {
+      file = asFile(input);
+    }
+    const kind = kindOf(file);
+    if (!kind) throw new Error(`Unsupported file type: ${file.name || file.type}. Use an image or a video.`);
+    if (state.busy) throw new Error('An export is running. Await it before loading new media.');
+    state.sources = [{file, kind}];
+    await switchSource(0);
+    if (!state.media) throw new Error(`The browser could not decode ${file.name}. Try a different codec or format.`);
+    return {kind, width: state.media.width, height: state.media.height, duration: kind === 'video' ? state.media.el.duration : null};
+  }
+
+  function apiSetLayers(specs) {
+    if (!Array.isArray(specs)) throw new Error('setLayers() needs an array of layer objects.');
+    if (specs.length > maxLayers) throw new Error(`Too many layers: ${specs.length} of ${maxLayers} allowed.`);
+    const next = specs.map(spec => sanitizeLayer(spec && spec.kind ? spec : {...spec, kind: 'text'}));
+    setLayers(next);
+    return next.length;
+  }
+
+  function apiAddLayer(spec) {
+    const layer = sanitizeLayer(spec && spec.kind ? spec : {...spec, kind: 'text'});
+    if (!addLayer(layer.kind, layer)) throw new Error('Could not add the layer (limit reached).');
+    return state.layers.at(-1).id;
+  }
+
+  function apiRemoveLayer(id) {
+    const i = state.layers.findIndex(l => l.id === id);
+    if (i < 0) return false;
+    releaseLayer(state.layers[i]);
+    state.layers.splice(i, 1);
+    state.selected = state.layers.at(-1)?.id ?? null;
+    refreshLayers(); refreshInspector(); paint();
+    return true;
+  }
+
+  function apiApplyPreset(name) {
+    if (!looks[name]) throw new Error(`Unknown preset “${name}”. Use one of: ${Object.keys(looks).join(', ')}.`);
+    if (name === 'orbit' && !isVideo()) throw new Error('The orbit preset needs a video source.');
+    setLayers(looks[name]());
+    return name;
+  }
+
+  function apiSetProof({client, project, date} = {}) {
+    if (typeof client === 'string') $('client').value = client.slice(0, 100);
+    if (typeof project === 'string') $('project').value = project.slice(0, 100);
+    persist();
+    schedule();
+    return {client: $('client').value, project: $('project').value, date: date || today()};
+  }
+
+  function apiResolveFormat(kind, mime) {
+    const list = kind === 'video' ? WMVideo.formats() : imageFormats;
+    if (!list.length) throw new Error(kind === 'video' ? 'This browser cannot record video.' : 'This browser cannot encode images.');
+    if (!mime) return list[0];
+    const found = list.find(f => f.mime === mime) || list.find(f => f.mime.split(';')[0] === mime.split(';')[0]);
+    if (!found) throw new Error(`Unsupported format “${mime}”. Available: ${list.map(f => f.mime).join(', ')}.`);
+    return found;
+  }
+
+  async function apiExportImage(options = {}) {
+    if (!state.media) throw new Error('Load an image first with WatermarkStudio.load().');
+    if (isVideo()) throw new Error('The current source is a video. Use exportVideo().');
+    const format = apiResolveFormat('image', options.format || 'image/png');
+    const settings = {
+      format, edge: +options.longEdge || 0,
+      quality: options.quality == null ? 0.92 : clamp(+options.quality, 0.01, 1),
+      project: options.project ?? $('project').value.trim(),
+      date: options.date || today(),
+      layers: state.layers.map(l => ({...l}))
+    };
+    const entry = source();
+    const out = await photoBlob(state.media, entry, settings, options.client ?? $('client').value.trim());
+    return {blob: out.blob, ext: out.ext, filename: `${safe(stem(entry.file.name))}-proof.${out.ext}`, mime: format.mime};
+  }
+
+  async function apiExportVideo(options = {}) {
+    if (!state.media) throw new Error('Load a video first with WatermarkStudio.load().');
+    if (!isVideo()) throw new Error('The current source is an image. Use exportImage().');
+    const entry = source(), media = state.media, duration = media.el.duration;
+    const format = apiResolveFormat('video', options.format);
+    const start = options.start == null ? 0 : Math.max(0, +options.start);
+    const end = options.end == null ? duration : Math.min(duration, +options.end);
+    if (!(end > start)) throw new Error('The trim end must be after the trim start.');
+    const vars = personVars(entry, options.client ?? $('client').value.trim(), options.project ?? $('project').value.trim(), options.date || today());
+    const layers = usableLayers(state.layers.map(l => ({...l})), entry, vars);
+    if (!layers.some(l => l.start < end && (l.end ?? Infinity) > start)) throw new Error('No visible watermark overlaps the trimmed range.');
+    if (state.busy) throw new Error('An export is already running.');
+    state.busy = new AbortController();
+    try {
+      const out = await WMVideo.exportClip({
+        file: entry.file, ...dimensions(media, +options.longEdge || 0, true),
+        fps: +options.fps || 30, start, end, format,
+        quality: options.quality == null ? 0.9 : clamp(+options.quality, 0.25, 1),
+        audio: options.audio !== false, layers, signal: state.busy.signal,
+        onProgress: options.onProgress, render: (ctx, base, ls, t) => WMRender.draw(ctx, base, ls, t, vars)
+      });
+      return {blob: out.blob, ext: out.ext, filename: `${safe(stem(entry.file.name))}-proof.${out.ext}`, mime: format.mime};
+    } finally { state.busy = null; refreshExport(); }
+  }
+
+  async function apiExportBatch(options = {}) {
+    if (!state.sources.some(e => e.kind === 'image')) throw new Error('Add photos first; batches are image-only.');
+    const format = apiResolveFormat('image', options.format || 'image/png');
+    const roster = (Array.isArray(options.recipients) ? options.recipients : []).map(r => String(r).trim().slice(0, 100)).filter(Boolean);
+    const recipients = roster.length ? [...new Set(roster)] : [options.client ?? $('client').value.trim()];
+    const photos = state.sources.filter(e => e.kind === 'image');
+    if (photos.length * recipients.length > 100) throw new Error('Batch limit is 100 exports.');
+    const settings = {
+      format, edge: +options.longEdge || 0,
+      quality: options.quality == null ? 0.92 : clamp(+options.quality, 0.01, 1),
+      project: options.project ?? $('project').value.trim(),
+      date: options.date || today(),
+      layers: state.layers.map(l => ({...l}))
+    };
+    if (recipients.length > 1 && !settings.layers.some(l => l.visible && l.opacity > 0 && l.kind === 'text' && /\{(?:client|proof)\}/.test(l.text)))
+      throw new Error('Add a visible {client} or {proof} token before exporting to several recipients.');
+    const entries = [];
+    for (const [i, entry] of photos.entries()) {
+      const media = await openAsset(entry.file, 'image');
+      try {
+        for (const [j, recipient] of recipients.entries()) {
+          const out = await photoBlob(media, entry, settings, recipient);
+          const folder = roster.length ? `${j + 1}-${safe(recipient)}/` : '';
+          entries.push({name: `${folder}${i + 1}-${safe(stem(entry.file.name))}-proof.${out.ext}`, data: new Uint8Array(await out.blob.arrayBuffer())});
+        }
+      } finally { media.close(); }
+    }
+    return {blob: zip(entries), ext: 'zip', filename: 'watermark-proofs.zip', count: entries.length};
+  }
+
+  Object.assign(api, {
+    version: '2.0',
+    load: apiLoad,
+    getState: () => ({
+      source: source() ? {name: source().file.name, kind: source().kind, width: state.media?.width ?? null, height: state.media?.height ?? null} : null,
+      layers: state.layers.map(l => ({
+        id: l.id, kind: l.kind, name: l.name, visible: l.visible, text: l.text,
+        layout: l.layout, x: l.x, y: l.y, size: l.size, opacity: l.opacity, angle: l.angle,
+        start: l.start, end: l.end, blend: l.blend, plate: l.plate
+      })),
+      proof: {client: $('client').value, project: $('project').value, date: today()},
+      presets: Object.keys(looks),
+      limits: {maxLayers, batch: 100},
+      formats: {image: imageFormats.map(f => f.mime), video: WMVideo.formats().map(f => f.mime)},
+      busy: Boolean(state.busy)
+    }),
+    setLayers: apiSetLayers,
+    addLayer: apiAddLayer,
+    removeLayer: apiRemoveLayer,
+    applyPreset: apiApplyPreset,
+    setProof: apiSetProof,
+    exportImage: apiExportImage,
+    exportVideo: apiExportVideo,
+    exportBatch: apiExportBatch,
+    reset: () => { applyReset(); return true; },
+    describe: () => Object.freeze({
+      name: 'Watermark Studio', version: '2.0',
+      methods: ['load', 'getState', 'setLayers', 'addLayer', 'removeLayer', 'applyPreset', 'setProof', 'exportImage', 'exportVideo', 'exportBatch', 'reset', 'ready'],
+      layerFields: recipeProps.concat(['kind']),
+      layout: ['anchor', 'tile', 'orbit'],
+      tokens: ['client', 'project', 'file', 'date', 'proof']
+    })
+  });
+  window.WatermarkStudio = Object.freeze(api);
+
   if (!window.WMRender || !window.WMVideo) { report('The editor files are incomplete. Unzip all files and reopen index.html.',true); return; }
   if (!restore()) setLayers(looks.proof(),false);
   refreshSources(); refreshExport(true);
+  apiReadyResolve(window.WatermarkStudio);
+  window.dispatchEvent(new CustomEvent('watermarkstudio:ready'));
 })();
