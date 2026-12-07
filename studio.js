@@ -528,7 +528,12 @@
   async function importRecipe(file) {
     if (!file || state.busy) return;
     if (file.size > 100000) throw new Error('Recipe exceeds the 100 KB limit.');
-    const r = JSON.parse(await file.text());
+    let r;
+    try {
+      r = JSON.parse(await file.text());
+    } catch {
+      throw new Error('That file is not valid JSON, so it is not a Watermark Studio recipe.');
+    }
     if (state.busy) return;
     if (r?.schema !== 'watermark-studio/1' || !Array.isArray(r.layers) || r.layers.length > maxLayers) throw new Error('This is not a supported Watermark Studio recipe.');
     let next;
