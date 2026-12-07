@@ -590,7 +590,21 @@
       const type = String.fromCharCode(src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
       const end = i + 12 + len;
       if (end > src.length) break;
-      if (type === 'iCCP' || type === 'eXIf') found.push(src.slice(i, end));
+      if (type === 'eXIf') {
+        const copy = src.slice(i, end);
+        setExifOrientation(copy, 8);        // 4 length + 4 type, then the TIFF block
+        // Mutating the payload invalidates the chunk CRC, and a bad CRC makes
+        // the whole PNG unreadable. Recompute it over type + payload.
+        const crc = crc32(copy.subarray(4, copy.length - 4));
+        const o = copy.length - 4;
+        copy[o] = (crc >>> 24) & 255;
+        copy[o + 1] = (crc >>> 16) & 255;
+        copy[o + 2] = (crc >>> 8) & 255;
+        copy[o + 3] = crc & 255;
+        found.push(copy);
+      } else if (type === 'iCCP') {
+        found.push(src.slice(i, end));
+      }
       if (type === 'IEND') break;
       i = end;
     }
@@ -1018,6 +1032,28 @@
   const EXT_BY_TYPE = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
                          'image/avif': 'avif', 'image/bmp': 'bmp', 'image/svg+xml': 'svg',
                          'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov' };
+  /* Raw bytes carry no MIME type, but agents pass ArrayBuffers constantly.
+     Identify the format from its magic number instead of trusting metadata. */
+  function sniffType(bytes) {
+    const b = bytes;
+    const at = (o, text) => { for (let i = 0; i < text.length; i++) if (b[o + i] !== text.charCodeAt(i)) return false; return true; };
+    if (b.length >= 3 && b[0] === 0xFF && b[1] === 0xD8 && b[2] === 0xFF) return 'image/jpeg';
+    if (b.length >= 8 && b[0] === 0x89 && at(1, 'PNG')) return 'image/png';
+    if (b.length >= 4 && at(0, 'GIF8')) return 'image/gif';
+    if (b.length >= 12 && at(0, 'RIFF') && at(8, 'WEBP')) return 'image/webp';
+    if (b.length >= 2 && b[0] === 0x42 && b[1] === 0x4D) return 'image/bmp';
+    if (b.length >= 12 && at(4, 'ftyp')) {
+      if (at(8, 'avif') || at(8, 'avis')) return 'image/avif';
+      if (at(8, 'qt  ')) return 'video/quicktime';
+      return 'video/mp4';
+    }
+    if (b.length >= 4 && b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return 'video/webm';
+    try {
+      const head = new TextDecoder().decode(b.subarray(0, 80)).trimStart();
+      if (head.startsWith('<?xml') || head.startsWith('<svg') || head.startsWith('<!--')) return 'image/svg+xml';
+    } catch { /* not text */ }
+    return '';
+  }
   const asFile = (data, name) => {
     if (data instanceof File) return data;
     if (data instanceof Blob) {
@@ -1041,10 +1077,17 @@
       }
       const name = input.split('?')[0].split('/').pop() || 'source';
       file = new File([blob], name, { type: blob.type });
-    } else if (input instanceof File) {
-      file = input;
     } else {
       file = asFile(input);
+    }
+    // A File, Blob or ArrayBuffer may have no type (or a generic one).
+    if (!kindOf(file)) {
+      const head = new Uint8Array(await file.slice(0, 80).arrayBuffer());
+      const guess = sniffType(head);
+      if (guess) {
+        const ext = EXT_BY_TYPE[guess] || 'bin';
+        file = new File([file], 'source.' + ext, { type: guess });
+      }
     }
     const kind = kindOf(file);
     if (!kind) throw new Error(`Unsupported file type: ${file.name || file.type}. Use an image or a video.`);
