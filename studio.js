@@ -172,6 +172,7 @@
         $('scrub').max = m.el.duration;
       }
       report(`${entry.file.name} ready. Original unchanged.`);
+      refreshInspector(false);
     } catch(err) { if (request === sourceRequest) fail(err); }
     finally { if (request === sourceRequest) { state.pending = false; refreshSources(); refreshExport(); paint(); } }
   }
@@ -247,12 +248,26 @@
     const text = l.kind === 'text';
     $('textRow').hidden = !text; $('typography').hidden = !text; $('mediaRow').hidden = text;
     $('mediaLabel').textContent = l.source ? l.mediaName : l.mediaName ? `Not linked: ${l.mediaName}` : 'No file linked';
-    $('anchorRow').hidden = l.layout !== 'anchor'; $('gapRow').hidden = l.layout !== 'tile'; $('motionRow').hidden = l.layout !== 'orbit'; $('timing').hidden = !isVideo();
+    const orbitOk = isVideo();
+    const orbitOption = [...$('layout').options].find(o => o.value === 'orbit');
+    if (orbitOption) {
+      orbitOption.disabled = !orbitOk;
+      orbitOption.textContent = orbitOk ? 'Orbit' : 'Orbit (video only)';
+    }
+    const orbitPreset = [...$('preset').options].find(o => o.value === 'orbit');
+    if (orbitPreset) orbitPreset.disabled = !orbitOk;
+    const shown = l.layout === 'orbit' && !orbitOk ? 'anchor' : l.layout;   // display only
+    $('anchorRow').hidden = shown !== 'anchor'; $('gapRow').hidden = shown !== 'tile'; $('motionRow').hidden = shown !== 'orbit'; $('timing').hidden = !isVideo();
     $('raise').disabled = state.layers.at(-1) === l; $('lower').disabled = state.layers[0] === l;
     $('duplicate').disabled = state.layers.length >= maxLayers;
     if (!populate) return;
     $('layerName').value = l.name; $('layerText').value = l.text;
-    for (const field of fields) { const value = l[field.dataset.prop]; if (field.type === 'checkbox') field.checked = value; else field.value = value ?? ''; }
+    for (const field of fields) {
+      let value = l[field.dataset.prop];
+      // Keep the stored value, but never show an unavailable placement.
+      if (field.dataset.prop === 'layout' && value === 'orbit' && !isVideo()) value = 'anchor';
+      if (field.type === 'checkbox') field.checked = value; else field.value = value ?? '';
+    }
   }
   function pickLayerFile(kind, id = null) {
     if (state.busy) return;
@@ -374,7 +389,9 @@
     (el && !el.disabled ? el : row.querySelector('.pick'))?.focus();
   }
   function visibleLayers(list, video) {
-    return list.filter(l => l.visible).map(l => video ? l : {...l,start:0,end:null,source:l.kind === 'video' ? l.asset?.poster : l.source});
+    return list.filter(l => l.visible).map(l => video ? l
+      : {...l, start:0, end:null, layout:l.layout === 'orbit' ? 'anchor' : l.layout,
+         source:l.kind === 'video' ? l.asset?.poster : l.source});
   }
 
   function schedule() { if (!frame) frame = requestAnimationFrame(() => { frame = 0; paint(); }); }
@@ -406,6 +423,7 @@
     const dragHint = 'In Anchor mode, drag on the preview to position the selected layer.';
     $('hint').textContent = state.compare ? 'Showing the original. Select “Show watermarked” to preview layers.'
       : videoLayer && !videoLayer.source ? 'Relink this video layer to see it in the preview.'
+      : state.layers.some(l => l.visible && l.layout === 'orbit') && !v ? 'Orbit needs a video source, so orbiting layers show as Anchor on photos. Motion resumes on video.'
       : videoLayer?.visible && v && (t < videoLayer.start || (videoLayer.end != null && t >= videoLayer.end)) ? 'This layer is outside its time range. Scrub to its start time or change Layer timing.'
       : !v && m && state.layers.some(l => l.visible && l.kind === 'video') ? `Photos use the first frame of video layers. ${dragHint}` : dragHint;
     if (v && m) {
@@ -679,7 +697,13 @@
   listen('addVideo','click',()=>pickLayerFile('video'));
   listen('replaceMedia','click',()=>{ const l=selected(); if(l) pickLayerFile(l.kind,l.id); });
   listen('layerFile','change', e=>{ const f=e.target.files[0]; e.target.value=''; void attach(f,mediaRequest).catch(fail); });
-  listen('applyPreset','click',()=>{ if (!state.layers.length || confirm('Replace your current layers with this look?')) { setLayers(looks[$('preset').value]()); report('Look applied. Customize any layer.'); } });
+  listen('applyPreset','click',()=>{
+    const key = $('preset').value;
+    if (key === 'orbit' && !isVideo()) { report('The Orbit look needs a video source. Add a video to use it.', true); return; }
+    if (!state.layers.length || confirm('Replace your current layers with this look?')) {
+      setLayers(looks[key]()); report('Look applied. Customize any layer.');
+    }
+  });
   listen('saveRecipe','click',saveRecipe);
   listen('openRecipe','click',()=>$('recipeFile').click());
   listen('recipeFile','change',e=>{ const f=e.target.files[0]; e.target.value=''; void importRecipe(f).catch(fail); });

@@ -42,7 +42,7 @@ not steganography, and not cryptographic proof.
 ### Placement
 - **Anchor** — position anywhere; drag directly on the preview or use the nine-point grid
 - **Repeat** — tiled across the frame. Symmetric, rotation-aware, safe on ultra-wide and tall crops, capped at a bounded stamp count so it stays fast at 4K
-- **Orbit** — the mark circles the frame on a configurable period. Animates in exported video
+- **Orbit** — the mark circles the frame on a configurable period. Requires a video source; orbiting layers render as **Anchor** on photos
 
 ### Timing (video)
 Per-layer appear/disappear times, measured from the start of the source even when
