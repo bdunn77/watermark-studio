@@ -208,9 +208,15 @@
     if (save) persist();
     $('layers').replaceChildren(...[...state.layers].reverse().map(l => {
       const li = document.createElement('li'), pick = document.createElement('button'), eye = document.createElement('button');
-      pick.className = 'pick'; pick.textContent = l.name || 'Untitled'; pick.title = `${l.kind}: ${l.name}`;
+      li.dataset.id = l.id;
+      pick.className = 'pick'; pick.textContent = l.name || 'Untitled';
+      pick.title = `${l.kind}: ${l.name} — drag to reorder, or use the arrows`;
       pick.setAttribute('aria-current',String(l.id === state.selected));
-      pick.onclick = () => { state.selected = l.id; refreshLayers(false); refreshInspector(); paint(); };
+      pick.onclick = () => {
+        if (suppressPickClick) { suppressPickClick = false; return; }
+        state.selected = l.id; refreshLayers(false); refreshInspector(); paint();
+      };
+      pick.addEventListener('pointerdown', ev => startRowDrag(ev, l, pick, li));
 
       // The list shows front-to-back, so "forward" (toward the viewer) is +1
       // in state order and is unavailable once the layer is already on top.
@@ -273,6 +279,91 @@
     refreshLayers(); refreshInspector(); paint();
     focusMove(l.id, delta > 0 ? 0 : 1);      // keep keyboard/mouse focus on the same arrow
   }
+  /* ----- drag to reorder ---------------------------------------------------
+     A row's name button doubles as its grip. The list is shown front-to-back
+     while state.layers is back-to-front, so a drop rebuilds the visible id
+     order once and reverses it once, instead of juggling two index spaces. */
+  let suppressPickClick = false;
+  const layerRows = () => [...$('layers').children];
+  function clearDropMarks() {
+    for (const li of layerRows()) li.classList.remove('drop-before','drop-after');
+  }
+  function dropSlot(clientY, draggedId) {
+    let slot = 0;
+    for (const li of layerRows()) {
+      if (li.dataset.id === String(draggedId)) continue;
+      const r = li.getBoundingClientRect();
+      if (clientY > r.top + r.height/2) slot++; else break;
+    }
+    return slot;
+  }
+  function markDrop(slot, draggedId) {
+    clearDropMarks();
+    const rest = layerRows().filter(li => li.dataset.id !== String(draggedId));
+    const target = rest[slot];
+    (target || rest.at(-1))?.classList.add(target ? 'drop-before' : 'drop-after');
+  }
+  function applyDrop(layer, slot) {
+    const order = layerRows().map(li => +li.dataset.id).filter(id => id !== layer.id);
+    order.splice(clamp(slot,0,order.length), 0, layer.id);
+    const byId = new Map(state.layers.map(l => [l.id,l]));
+    const next = order.map(id => byId.get(id)).filter(Boolean);
+    if (next.length !== state.layers.length) return;   // refuse a partial reorder
+    state.layers = next.reverse();                     // back to back-to-front
+    state.selected = layer.id;
+    refreshLayers(); refreshInspector(); paint();
+    focusMove(layer.id, 0);
+  }
+  function startRowDrag(ev, layer, handle, li) {
+    if (state.busy || (ev.pointerType === 'mouse' && ev.button !== 0)) return;
+    const pointerId = ev.pointerId, startX = ev.clientX, startY = ev.clientY;
+    const threshold = ev.pointerType === 'touch' ? 8 : 4;
+    let dragging = false, slot = 0;
+    const autoScroll = y => {
+      const box = $('layers'), r = box.getBoundingClientRect();
+      const step = y < r.top + 22 ? -8 : y > r.bottom - 22 ? 8 : 0;
+      if (step) box.scrollTop += step;
+    };
+    const move = e => {
+      if (e.pointerId !== pointerId) return;
+      if (!dragging) {
+        const dx = e.clientX - startX, dy = e.clientY - startY;
+        if (Math.abs(dy) < threshold && Math.abs(dx) < threshold) return;
+        if (Math.abs(dx) > Math.abs(dy) * 1.5) { cleanup(); return; }  // sideways: not a reorder
+        dragging = true;
+        li.classList.add('dragging');
+        $('layers').classList.add('reordering');
+      }
+      slot = dropSlot(e.clientY, layer.id);
+      markDrop(slot, layer.id);
+      autoScroll(e.clientY);
+      e.preventDefault();
+    };
+    const finish = apply => {
+      const moved = dragging;
+      cleanup();
+      if (!moved) return;
+      suppressPickClick = true;
+      setTimeout(() => { suppressPickClick = false; }, 60);
+      if (apply) applyDrop(layer, slot);
+    };
+    const up = e => { if (e.pointerId === pointerId) finish(true); };
+    const cancel = e => { if (e.pointerId === pointerId) finish(false); };
+    function cleanup() {
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', up);
+      handle.removeEventListener('pointercancel', cancel);
+      li.classList.remove('dragging');
+      $('layers').classList.remove('reordering');
+      clearDropMarks();
+      if (handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture(pointerId);
+    }
+    handle.setPointerCapture?.(pointerId);
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', up);
+    handle.addEventListener('pointercancel', cancel);
+  }
+
   /* After a reorder the list is rebuilt, so focus would fall back to <body>.
      Put it back on the same arrow of the same layer, or on the row picker. */
   function focusMove(id, which) {

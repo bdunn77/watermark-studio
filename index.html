@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="An offline photo and video watermark editor with reusable recipes and personalized client proofs.">
 <title>Watermark Studio</title>
-<link rel="stylesheet" href="studio.css?v=7">
+<link rel="stylesheet" href="studio.css?v=8">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=7" defer></script>
+<script src="studio.js?v=8" defer></script>
 </head>
 <body>
 <header class="top">
@@ -27,10 +27,10 @@
       <p id="sourceInfo" class="muted">Select multiple photos to process them as a batch.</p>
     </section>
     <section class="card">
-      <h2>Layers <span class="help"><button type="button" class="help-trigger" aria-label="Help: Manage layers" aria-describedby="help-layers">?</button><span id="help-layers" class="help-tip" role="tooltip" hidden><strong>Manage layers</strong><span>Select a layer to edit it. Use On/Off to show or hide it, and ↑/↓ to reorder it. The top row draws in front.</span><span>A video layer loops silently on a video. On a photo, it uses its first frame.</span></span></span></h2>
+      <h2>Layers <span class="help"><button type="button" class="help-trigger" aria-label="Help: Manage layers" aria-describedby="help-layers">?</button><span id="help-layers" class="help-tip" role="tooltip" hidden><strong>Manage layers</strong><span>Select a layer to edit it. Use On/Off to show or hide it. Reorder by dragging a layer name, or with its ↑/↓ buttons. The top row draws in front.</span><span>A video layer loops silently on a video. On a photo, it uses its first frame.</span></span></span></h2>
       <div class="row wrap add"><button id="addText">+ Text</button><button id="addImage">+ Image</button><button id="addVideo">+ Video</button></div>
       <input type="file" id="layerFile" hidden>
-      <p class="muted">Top layers are drawn in front.</p>
+      <p class="muted">Drag a layer name to reorder, or use ↑/↓. Top layers are drawn in front.</p>
       <ul id="layers" class="layers" aria-label="Layers, front to back"></ul>
     </section>
     <section class="card">
