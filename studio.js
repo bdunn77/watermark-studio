@@ -58,7 +58,10 @@
     });
     button.addEventListener('focus',()=>{ if(button.matches(':focus-visible')) show(); });
     button.addEventListener('blur',()=>{ if(activeHelp?.button === button && !wrap.matches(':hover')) hideHelp(); });
-    button.addEventListener('click',()=>{
+    button.addEventListener('click',e=>{
+      // The trigger sits inside a <label>; without this a click would also
+      // focus the control the label wraps.
+      e.preventDefault(); e.stopPropagation();
       if (activeHelp?.button === button && pinnedHelp) hideHelp();
       else { show(); if (activeHelp) pinnedHelp = true; }
     });

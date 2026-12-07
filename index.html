@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="An offline photo and video watermark editor with reusable recipes and personalized client proofs.">
 <title>Watermark Studio</title>
-<link rel="stylesheet" href="studio.css?v=6">
+<link rel="stylesheet" href="studio.css?v=7">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=6" defer></script>
+<script src="studio.js?v=7" defer></script>
 </head>
 <body>
 <header class="top">
@@ -66,7 +66,7 @@
         <label>Layer name <input id="layerName" type="text" maxlength="60"></label>
         <label id="textRow">Text <textarea id="layerText" rows="3" maxlength="600"></textarea></label>
         <div id="mediaRow" hidden><p class="muted" id="mediaLabel"></p><button id="replaceMedia">Replace / relink media</button></div>
-        <div class="pair"><label>Placement <select data-prop="layout" id="layout"><option value="anchor">Anchor</option><option value="tile">Repeat</option><option value="orbit">Orbit</option></select></label><label>Blend <select data-prop="blend" id="blend"><option value="source-over">Normal</option><option value="multiply">Multiply</option><option value="screen">Screen</option><option value="overlay">Overlay</option><option value="soft-light">Soft light</option><option value="difference">Difference</option><option value="color-dodge">Color dodge</option></select></label></div>
+        <div class="pair"><label>Placement <span class="help"><button type="button" class="help-trigger" aria-label="Help: Choose a placement" aria-describedby="help-placement">?</button><span id="help-placement" class="help-tip" role="tooltip" hidden><strong>Choose a placement</strong><span>Anchor puts one mark anywhere you drag it. Repeat tiles it across the whole photo, which is hardest to crop or clone out. Orbit circles the mark around the frame, and animates in video exports.</span></span></span> <select data-prop="layout" id="layout"><option value="anchor">Anchor</option><option value="tile">Repeat</option><option value="orbit">Orbit</option></select></label><label>Blend <span class="help"><button type="button" class="help-trigger" aria-label="Help: Choose a blend mode" aria-describedby="help-blend">?</button><span id="help-blend" class="help-tip" role="tooltip" hidden><strong>Choose a blend mode</strong><span>Blend decides how the layer mixes with the media beneath it. Normal sits on top. Multiply darkens. Screen brightens. Overlay and Soft light boost contrast. Difference shows exactly where the mark falls. Color dodge brightens strongly for a glowing, high-contrast look.</span></span></span> <select data-prop="blend" id="blend"><option value="source-over">Normal</option><option value="multiply">Multiply</option><option value="screen">Screen</option><option value="overlay">Overlay</option><option value="soft-light">Soft light</option><option value="difference">Difference</option><option value="color-dodge">Color dodge</option></select></label></div>
         <div class="pair"><label>Size (%) <input data-prop="size" id="size" type="number" min="0.1" max="100" step="0.1"></label><label>Opacity (%) <input data-prop="opacity" id="opacity" type="number" min="0" max="100"></label></div>
         <div class="pair"><label>Angle (°) <input data-prop="angle" id="angle" type="number" min="-180" max="180"></label><label id="gapRow">Spacing (%) <input data-prop="gap" id="gap" type="number" min="0" max="80"></label><label id="motionRow" hidden>Orbit period (s) <input data-prop="motion" id="motion" type="number" min="1" max="120" step="0.5"></label></div>
         <div id="anchorRow" hidden>
