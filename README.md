@@ -57,6 +57,7 @@ trimmed. Overlay video layers loop silently and independently of the base clip.
 ### Persistence
 - Layer settings (including canvas positioning), client and project fields survive a reload
 - Stored in `localStorage` only — never uploaded, never in a cookie
+- **Reset** in the header clears sources, layers, client details and the saved session, returning the app to a first-run state
 - Image and video layers come back with their geometry but need to be relinked after reload. The app does not save the media itself.
 
 ### Recipes

@@ -496,6 +496,30 @@
     else report(next.length ? 'Your layers were restored from last time.' : 'Your empty layer stack was restored.');
     return true;
   }
+  /* Start over. Sources, layers, client details and the saved session all
+     return to what a first-time visitor sees. The user's files are never
+     touched; only the editor state and the localStorage copy are cleared. */
+  function resetAll() {
+    if (state.busy) { report('Cancel or finish the export before resetting.', true); return; }
+    if (!confirm('Reset everything? This clears your sources, layers, client details and saved settings. Your original files are not touched.')) return;
+    state.sources = [];
+    state.compare = false;
+    void switchSource(-1);
+    setLayers(looks.proof(), false);
+    for (const id of ['client','project','recipients','trimEnd']) $(id).value = '';
+    $('trimStart').value = '0';
+    $('preset').value = 'proof';
+    $('edge').value = '0';
+    $('quality').value = '90';
+    $('fps').value = '30';
+    $('audio').checked = true;
+    $('volume').value = '100';
+    $('scrub').value = '0';
+    try { localStorage.removeItem(STORE); } catch { /* storage may be blocked */ }
+    refreshExport(true);
+    paint();
+    report('Reset to defaults. Add a photo or video to start again.');
+  }
   function saveRecipe() {
     const layers = state.layers.map(l => Object.fromEntries(recipeProps.map(key => [key,l[key]])));
     download(new Blob([JSON.stringify({schema:'watermark-studio/1',layers},null,2)+'\n'],{type:'application/json'}),'watermark-recipe.json');
@@ -563,6 +587,7 @@
     $('qualityRow').hidden = $('format').value === 'image/png';
     $('qualityValue').textContent = $('quality').value+'%';
     $('cancel').hidden = !state.busy; $('progress').hidden = !state.busy; $('exportSettings').disabled = !!state.busy;
+    $('resetAll').disabled = !!state.busy;
   }
   function usableLayers(list, entry, vars) {
     const video = entry.kind === 'video';
@@ -682,6 +707,7 @@
   listen('sourceDrop','click',()=>$('sourceInput').click());
   listen('sourceInput','change', e=>{ addSources(e.target.files); e.target.value=''; });
   listen('sourceSelect','change', e=>void switchSource(+e.target.value));
+  listen('resetAll','click',resetAll);
   listen('sourceClear','click',()=>{ state.sources=[]; void switchSource(-1); report('Sources cleared. Layers kept.'); });
   for (const event of ['dragenter','dragover','dragleave','drop']) document.addEventListener(event,e=>{
     if (!e.dataTransfer?.types.includes('Files')) return;

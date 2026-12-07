@@ -5,16 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="description" content="An offline photo and video watermark editor with reusable recipes and personalized client proofs.">
 <title>Watermark Studio</title>
-<link rel="stylesheet" href="studio.css?v=9">
+<link rel="stylesheet" href="studio.css?v=10">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=9" defer></script>
+<script src="studio.js?v=10" defer></script>
 </head>
 <body>
 <header class="top">
   <div><h1>Watermark Studio<span class="version"> 2.0</span></h1><p class="sub">Private photo and video proofs <span class="help"><button type="button" class="help-trigger" aria-label="Help: Quick start" aria-describedby="help-quick">?</button><span id="help-quick" class="help-tip" role="tooltip" hidden><strong>Quick start</strong><span>1. Add a photo or video under Source media.</span><span>2. Keep the default proof or add a Text, Image, or Video layer. Select it to customize the look.</span><span>3. Check the preview, then choose Download export. Your original stays untouched.</span></span></span></p></div>
-  <span class="badge">● Offline · no uploads</span>
+  <div class="row wrap"><button id="resetAll" class="quiet" type="button" title="Clear sources, layers, client details and saved settings">Reset</button><span class="badge">● Offline · no uploads</span></div>
 </header>
 <main class="workspace" id="workspace">
   <aside class="stack" aria-label="Sources and layers">
