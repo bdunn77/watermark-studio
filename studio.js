@@ -15,6 +15,7 @@
   const source = () => state.sources[state.current];
   const isVideo = () => source()?.kind === 'video';
   const time = () => isVideo() ? state.media?.el.currentTime || 0 : 0;
+  let proofDate = null;
   const today = () => new Intl.DateTimeFormat('en-CA',{year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
   const stem = name => name.replace(/\.[^.]+$/, '') || 'media';
   const safe = name => String(name).normalize('NFC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '-').replace(/^[. ]+|[. ]+$/g,'').slice(0,85) || 'proof';
@@ -92,7 +93,7 @@
     orbit: () => [makeLayer('text',{name:'Orbiting proof',text:'PREVIEW · {proof}',layout:'orbit',size:4.5,opacity:55,motion:7,plate:true})],
     credit: () => [makeLayer('text',{name:'Creator credit',text:'Your Studio\n{project}',size:7,opacity:80,plate:true})]
   };
-  function personVars(entry, client = $('client').value.trim(), project = $('project').value.trim(), date = today()) {
+  function personVars(entry, client = $('client').value.trim(), project = $('project').value.trim(), date = proofDate ?? today()) {
     const file = entry ? entry.file.name : '';
     let hash = 2166136261;
     for (const char of JSON.stringify([client,project,file,entry?.file.size || 0,date])) hash = Math.imul(hash ^ char.codePointAt(0), 16777619);
@@ -525,144 +526,88 @@
     }
   }
 
-  /* ==================== metadata preservation ===========================
-     Canvas re-encoding drops EXIF and the ICC profile, which is the one
-     complaint a colour-conscious photographer will raise. These helpers copy
-     the useful segments back into the encoded file. The pixels are already
-     upright, so EXIF orientation is reset to 1 to avoid double rotation. */
-  function setExifOrientation(seg, tiff) {
-    const b = seg;
-    if (tiff + 10 > b.length) return;
-    const little = b[tiff] === 0x49 && b[tiff + 1] === 0x49;
-    const big = b[tiff] === 0x4D && b[tiff + 1] === 0x4D;
-    if (!little && !big) return;
-    const u16 = o => little ? (b[o] | (b[o + 1] << 8)) : ((b[o] << 8) | b[o + 1]);
-    const u32 = o => little
-      ? (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0
-      : ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
-    if (u16(tiff + 2) !== 0x2A) return;
-    const ifd = tiff + u32(tiff + 4);
-    if (ifd + 2 > b.length) return;
-    const count = u16(ifd);
-    for (let k = 0; k < count; k++) {
-      const e = ifd + 2 + k * 12;
-      if (e + 12 > b.length) return;
-      if (u16(e) === 0x0112) {                       // Orientation
-        b[e + 8] = little ? 1 : 0;
-        b[e + 9] = little ? 0 : 1;
-        return;
+  // Preserve only deliberately selected EXIF fields. The source may contain
+  // GPS, serial numbers, or an unwatermarked thumbnail; do not copy those.
+  // Keep the encoder's color metadata: the canvas pixels are encoded in its
+  // color space, not necessarily the source profile's color space.
+  function safeExif(src, offset) {
+    if (src.length-offset < 8) return null;
+    const d = new DataView(src.buffer,src.byteOffset+offset,src.length-offset);
+    const order = d.getUint16(0), le = order === 0x4949;
+    if ((!le && order !== 0x4d4d) || d.getUint16(2,le) !== 42) return null;
+    const ifd = d.getUint32(4,le);
+    if (ifd < 8 || ifd+2 > d.byteLength) return null;
+    const count = d.getUint16(ifd,le);
+    if (ifd+2+count*12+4 > d.byteLength) return null;
+    // Make, model, artist and copyright, all ASCII. No nested IFDs or offsets
+    // other than into the new output's own string table.
+    const allowed = new Set([0x010f,0x0110,0x013b,0x8298]), tags = new Map();
+    for(let i=0;i<count;i++) {
+      const e = ifd+2+i*12, tag = d.getUint16(e,le), length = d.getUint32(e+4,le);
+      if (!allowed.has(tag) || d.getUint16(e+2,le) !== 2 || length < 2 || length > 2048) continue;
+      const at = length <= 4 ? e+8 : d.getUint32(e+8,le);
+      if (at+length > d.byteLength) continue;
+      const value = src.slice(offset+at,offset+at+length);
+      if (value.at(-1) === 0) tags.set(tag,value);
+    }
+    if (!tags.size) return null;
+    tags.set(0x0112,null); // Canvas already applies orientation.
+    const values = [...tags].sort(([a],[b])=>a-b);
+    let dataAt = 14 + values.length*12;
+    const bytes = new Uint8Array(dataAt+values.reduce((n,[,v])=>n+(v?.length>4 ? v.length : 0),0));
+    const out = new DataView(bytes.buffer);
+    out.setUint16(0,0x4d4d); out.setUint16(2,42); out.setUint32(4,8); out.setUint16(8,values.length);
+    values.forEach(([tag,v],i)=>{
+      const e = 10+i*12;
+      out.setUint16(e,tag); out.setUint16(e+2,v ? 2 : 3); out.setUint32(e+4,v?.length ?? 1);
+      if (!v) out.setUint16(e+8,1);
+      else if (v.length <= 4) bytes.set(v,e+8);
+      else { out.setUint32(e+8,dataAt); bytes.set(v,dataAt); dataAt+=v.length; }
+    });
+    return bytes;
+  }
+  function sourceExif(src) {
+    if (src[0] === 0xff && src[1] === 0xd8) {
+      for(let i=2;i+4<=src.length;) {
+        if (src[i++] !== 0xff) break;
+        while(src[i] === 0xff) i++;
+        const marker=src[i++];
+        if (marker===0xda || marker===0xd9) break;
+        if (marker===1 || (marker>=0xd0 && marker<=0xd7)) continue;
+        const length=src[i]*256+src[i+1], end=i+length;
+        if (!(length>=2 && end<=src.length)) break;
+        if (marker===0xe1 && length>=8 && [69,120,105,102,0,0].every((v,k)=>src[i+2+k]===v)) return safeExif(src.subarray(i+8,end),0);
+        i=end;
+      }
+    } else if ([137,80,78,71,13,10,26,10].every((v,k)=>src[k]===v)) {
+      const d=new DataView(src.buffer,src.byteOffset,src.byteLength);
+      for(let i=8;i+12<=src.length;) {
+        const length=d.getUint32(i), end=i+12+length;
+        if(end>src.length) break;
+        const type=d.getUint32(i+4);
+        if(type===0x65495866 && length<=65533) return safeExif(src.subarray(i+8,end-4),0);
+        if(type===0x49454e44) break;
+        i=end;
       }
     }
+    return null;
   }
-  function jpegMetaSegments(src) {
-    const found = [];
-    if (src.length < 4 || src[0] !== 0xFF || src[1] !== 0xD8) return found;
-    let i = 2;
-    while (i + 4 <= src.length) {
-      if (src[i] !== 0xFF) { i++; continue; }
-      const marker = src[i + 1];
-      if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD9)) { i += 2; continue; }
-      if (marker === 0xDA) break;                    // start of scan: metadata is behind us
-      const len = (src[i + 2] << 8) | src[i + 3];
-      if (len < 2) break;
-      const end = i + 2 + len;
-      if (end > src.length) break;
-      const isExif = marker === 0xE1 && src[i + 4] === 0x45 && src[i + 5] === 0x78 && src[i + 6] === 0x69 && src[i + 7] === 0x66;
-      const isIcc = marker === 0xE2 && src[i + 4] === 0x49 && src[i + 5] === 0x43 && src[i + 6] === 0x43;
-      if (isExif) {
-        const copy = src.slice(i, end);
-        setExifOrientation(copy, 10);                // FF E1 len len "Exif" -> TIFF at +10
-        found.push(copy);
-      } else if (isIcc) {
-        found.push(src.slice(i, end));
-      }
-      i = end;
+  const supportsExif = format => ['image/jpeg','image/png'].includes(format?.mime);
+  async function preserveMetadata(blob, entry, format) {
+    if (!supportsExif(format)) return blob;
+    // Cache the small sanitized payload, not the original bytes, for batches.
+    entry.safeExif ??= entry.file.arrayBuffer().then(data=>sourceExif(new Uint8Array(data))).catch(()=>null);
+    const exif=await entry.safeExif;
+    if(!exif) return blob;
+    if(format.mime==='image/jpeg') {
+      const header=new Uint8Array([255,225,0,0,69,120,105,102,0,0]);
+      new DataView(header.buffer).setUint16(2,exif.length+8);
+      return new Blob([blob.slice(0,2),header,exif,blob.slice(2)],{type:blob.type});
     }
-    return found;
-  }
-  function pngMetaChunks(src) {
-    const found = [];
-    const sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    if (src.length < 8 || sig.some((v, k) => src[k] !== v)) return found;
-    let i = 8;
-    while (i + 12 <= src.length) {
-      const len = ((src[i] << 24) | (src[i + 1] << 16) | (src[i + 2] << 8) | src[i + 3]) >>> 0;
-      const type = String.fromCharCode(src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
-      const end = i + 12 + len;
-      if (end > src.length) break;
-      if (type === 'eXIf') {
-        const copy = src.slice(i, end);
-        setExifOrientation(copy, 8);        // 4 length + 4 type, then the TIFF block
-        // Mutating the payload invalidates the chunk CRC, and a bad CRC makes
-        // the whole PNG unreadable. Recompute it over type + payload.
-        const crc = crc32(copy.subarray(4, copy.length - 4));
-        const o = copy.length - 4;
-        copy[o] = (crc >>> 24) & 255;
-        copy[o + 1] = (crc >>> 16) & 255;
-        copy[o + 2] = (crc >>> 8) & 255;
-        copy[o + 3] = crc & 255;
-        found.push(copy);
-      } else if (type === 'iCCP') {
-        found.push(src.slice(i, end));
-      }
-      if (type === 'IEND') break;
-      i = end;
-    }
-    return found;
-  }
-  /* Chromium's encoder writes its own ICC profile (and sometimes an APP0 only).
-     Splicing the original on top would leave two competing profiles, so the
-     encoder's EXIF/ICC segments are removed first and exactly one of each is
-     inserted from the source file. */
-  function jpegRebuild(src, drop) {
-    const parts = [src.slice(0, 2)];                 // SOI
-    let i = 2;
-    while (i + 4 <= src.length) {
-      if (src[i] !== 0xFF) break;
-      const marker = src[i + 1];
-      if (marker === 0xDA) { parts.push(src.slice(i)); break; }   // SOS + entropy data
-      if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD9)) { parts.push(src.slice(i, i + 2)); i += 2; continue; }
-      const len = (src[i + 2] << 8) | src[i + 3];
-      if (len < 2) { parts.push(src.slice(i)); break; }
-      const end = i + 2 + len;
-      if (end > src.length) { parts.push(src.slice(i)); break; }
-      const exif = marker === 0xE1 && src[i + 4] === 0x45 && src[i + 5] === 0x78 && src[i + 6] === 0x69 && src[i + 7] === 0x66;
-      const icc = marker === 0xE2 && src[i + 4] === 0x49 && src[i + 5] === 0x43 && src[i + 6] === 0x43;
-      if (!((drop.exif && exif) || (drop.icc && icc))) parts.push(src.slice(i, end));
-      i = end;
-    }
-    return parts;
-  }
-  function pngRebuild(src, drop) {
-    const parts = [src.slice(0, 8)];
-    let i = 8;
-    while (i + 12 <= src.length) {
-      const len = ((src[i] << 24) | (src[i + 1] << 16) | (src[i + 2] << 8) | src[i + 3]) >>> 0;
-      const type = String.fromCharCode(src[i + 4], src[i + 5], src[i + 6], src[i + 7]);
-      const end = i + 12 + len;
-      if (end > src.length) { parts.push(src.slice(i)); break; }
-      if (!((drop.icc && type === 'iCCP') || (drop.exif && type === 'eXIf'))) parts.push(src.slice(i, end));
-      i = end;
-      if (type === 'IEND') break;
-    }
-    return parts;
-  }
-
-  async function preserveMetadata(blob, file, mime) {
-    if (!file || (mime !== 'image/jpeg' && mime !== 'image/png')) return blob;
-    try {
-      const src = new Uint8Array(await file.arrayBuffer());
-      const extra = mime === 'image/jpeg' ? jpegMetaSegments(src) : pngMetaChunks(src);
-      if (!extra.length) return blob;
-      const out = new Uint8Array(await blob.arrayBuffer());
-      if (mime === 'image/jpeg') {
-        const parts = jpegRebuild(out, { exif: true, icc: true });
-        return new Blob([parts[0], ...extra, ...parts.slice(1)], { type: mime });
-      }
-      const parts = pngRebuild(out, { exif: true, icc: true });
-      // PNG chunks: signature, then IHDR, then our metadata, then the rest.
-      return new Blob([parts[0], parts[1], ...extra, ...parts.slice(2)], { type: mime });
-    } catch { return blob; }
+    const chunk=new Uint8Array(exif.length+12), d=new DataView(chunk.buffer);
+    d.setUint32(0,exif.length); d.setUint32(4,0x65495866); chunk.set(exif,8);
+    d.setUint32(chunk.length-4,crc32(chunk.subarray(4,chunk.length-4)));
+    return new Blob([blob.slice(0,33),chunk,blob.slice(33)],{type:blob.type});
   }
 
   const recipeProps = ['kind','name','text','visible','layout','blend','x','y','size','opacity','angle','gap','motion','start','end','font','weight','fill','outline','outlineWidth','shadow','plate','mediaName'];
@@ -719,6 +664,7 @@
      touched; only the editor state and the localStorage copy are cleared. */
   function applyReset() {
     state.sources = [];
+    proofDate = null;
     state.compare = false;
     void switchSource(-1);
     setLayers(looks.proof(), false);
@@ -729,6 +675,8 @@
     $('quality').value = '90';
     $('fps').value = '30';
     $('audio').checked = true;
+    $('preserveMeta').checked = false;
+    clearTimeout(persistTimer); persistTimer = 0;
     $('volume').value = '100';
     $('scrub').value = '0';
     try { localStorage.removeItem(STORE); } catch { /* storage may be blocked */ }
@@ -800,7 +748,7 @@
       if (options.some(f => f.mime === current)) $('format').value = current;
       if (!options.length) $('format').append(new Option('Not supported',''));
     }
-    document.querySelectorAll('.metaRow').forEach(e => { e.hidden = isVideo() || !state.media; });
+    document.querySelectorAll('.metaRow').forEach(e => { e.hidden = isVideo() || !state.media || !supportsExif({mime:$('format').value}); });
     $('videoSettings').hidden = !isVideo();
     $('recipientDetails').hidden = isVideo();
     $('exportBatch').hidden = isVideo();
@@ -833,7 +781,7 @@
     if (width*height > limit || Math.max(width,height) > (video ? 8192 : 16384)) throw new Error('That output is too large for reliable browser export. Pick a smaller long edge.');
     return {width,height};
   }
-  function photoBlob(media, entry, settings, recipient) {
+  async function photoBlob(media, entry, settings, recipient) {
     const {format,edge,quality,project,date,layers} = settings;
     const vars = personVars(entry,recipient,project,date);
     const marks = usableLayers(layers,entry,vars);
@@ -842,13 +790,15 @@
     if (!context) throw new Error('Could not allocate an export canvas. Try a smaller long edge.');
     WMRender.draw(context,media.el,marks,0,vars);
     if (format.mime === 'image/jpeg') { context.globalCompositeOperation = 'destination-over'; context.fillStyle = '#fff'; context.fillRect(0,0,c.width,c.height); }
-    return new Promise((resolve,reject) => c.toBlob(blob => {
+    const out = await new Promise((resolve,reject) => c.toBlob(blob => {
       c.width = c.height = 1;
       if (blob?.type === format.mime) resolve({blob,ext:format.ext}); else reject(new Error('Image encoder failed. Try PNG or a smaller size.'));
     },format.mime,quality));
+    if (settings.preserveMetadata) out.blob = await preserveMetadata(out.blob,entry,format);
+    return out;
   }
   function opts() {
-    return {format:formats().find(f => f.mime === $('format').value), edge:+$('edge').value, quality:+$('quality').value/100, client:$('client').value.trim(), project:$('project').value.trim(), date:today(), layers:state.layers.map(l => ({...l})), fps:+$('fps').value,audio:$('audio').checked};
+    return {format:formats().find(f => f.mime === $('format').value), edge:+$('edge').value, quality:+$('quality').value/100, client:$('client').value.trim(), project:$('project').value.trim(), date:proofDate ?? today(), layers:state.layers.map(l => ({...l})), fps:+$('fps').value,audio:$('audio').checked,preserveMetadata:$('preserveMeta').checked};
   }
   function startJob() {
     const controller = new AbortController(); state.busy = controller;
@@ -878,7 +828,6 @@
         out = await WMVideo.exportClip({file:entry.file,...dimensions(m,settings.edge,true),fps:settings.fps,start,end,format:settings.format,quality:settings.quality,audio:settings.audio,layers,signal,onProgress:p => $('progress').value = p,render:(context,base,exportLayers,t) => WMRender.draw(context,base,exportLayers,t,vars)});
       } else {
         out = await photoBlob(m,entry,settings,settings.client);
-        if ($('preserveMeta').checked) out = { ...out, blob: await preserveMetadata(out.blob, entry.file, settings.format.mime) };
       }
       abortCheck(signal);
       const name = `${safe(stem(entry.file.name))}-proof.${out.ext}`;
@@ -920,8 +869,7 @@
           for (const [j,recipient] of recipients.entries()) {
             abortCheck(signal);
             report(`Creating proof ${entries.length+1}/${total}…`);
-            let out = await photoBlob(m,entry,settings,recipient);
-            if ($('preserveMeta').checked) out = { ...out, blob: await preserveMetadata(out.blob, entry.file, settings.format.mime) };
+            const out = await photoBlob(m,entry,settings,recipient);
             bytes += out.blob.size;
             if (bytes > 150*1024*1024) throw new Error('Batch exceeds 150 MiB. Lower the long edge or split into smaller groups.');
             const label = roster.length ? `${j+1}-${safe(recipient)}/` : '';
@@ -1054,51 +1002,67 @@
     } catch { /* not text */ }
     return '';
   }
-  const asFile = (data, name) => {
-    if (data instanceof File) return data;
-    if (data instanceof Blob) {
-      const ext = EXT_BY_TYPE[data.type] || (data.type.startsWith('video/') ? 'mp4' : 'png');
-      return new File([data], name || ('source.' + ext), { type: data.type || 'application/octet-stream' });
-    }
-    return new File([data], name || 'source.bin');
-  };
-
-  async function apiLoad(input) {
-    if (!input) throw new Error('load() needs a File, Blob, ArrayBuffer or URL.');
-    // Always end up with a named File: a bare Blob has no .name, and the
-    // export path derives the output filename from it.
-    let file;
+  function assertIdle() {
+    if (state.busy || state.pending) throw new Error('The editor is busy. Wait for the current operation to finish.');
+  }
+  async function mediaFile(input) {
+    let blob, name;
     if (typeof input === 'string') {
-      const res = await fetch(input);
-      if (!res.ok) throw new Error(`Could not download ${input} (HTTP ${res.status}).`);
-      const blob = await res.blob();
-      if (!/^(image|video)\//.test(blob.type) && blob.type) {
-        throw new Error(`${input} returned ${blob.type}, not an image or video. Check the URL points at the media file itself.`);
-      }
-      const name = input.split('?')[0].split('/').pop() || 'source';
-      file = new File([blob], name, { type: blob.type });
-    } else {
-      file = asFile(input);
-    }
-    // A File, Blob or ArrayBuffer may have no type (or a generic one).
-    if (!kindOf(file)) {
-      const head = new Uint8Array(await file.slice(0, 80).arrayBuffer());
-      const guess = sniffType(head);
-      if (guess) {
-        const ext = EXT_BY_TYPE[guess] || 'bin';
-        file = new File([file], 'source.' + ext, { type: guess });
-      }
-    }
-    const kind = kindOf(file);
-    if (!kind) throw new Error(`Unsupported file type: ${file.name || file.type}. Use an image or a video.`);
-    if (state.busy) throw new Error('An export is running. Await it before loading new media.');
-    state.sources = [{file, kind}];
-    await switchSource(0);
-    if (!state.media) throw new Error(`The browser could not decode ${file.name}. Try a different codec or format.`);
-    return {kind, width: state.media.width, height: state.media.height, duration: kind === 'video' ? state.media.el.duration : null};
+      const url = new URL(input,location.href);
+      if (!['http:','https:','blob:','data:'].includes(url.protocol)) throw new Error('Use an HTTP(S) media URL or pass local bytes.');
+      const res = await fetch(url,{credentials:'omit',signal:AbortSignal.timeout(30000)});
+      if (!res.ok) throw new Error(`Could not load media URL (HTTP ${res.status}).`);
+      blob = await res.blob();
+      if (/^https?:$/.test(url.protocol)) name=url.pathname.split('/').pop();
+    } else if (input instanceof Blob) { blob=input; name=input.name; }
+    else if (input instanceof ArrayBuffer || ArrayBuffer.isView(input)) blob=new Blob([input]);
+    else throw new TypeError('Pass a File, Blob, ArrayBuffer, typed array, or media URL.');
+    const type=blob.type.split(';')[0];
+    if (type==='text/html' || type==='application/xhtml+xml') throw new Error('The input is an HTML page, not a media file.');
+    let file=new File([blob],name || 'source.bin',{type});
+    if (!/^(image|video)\//.test(type)) {
+      const guess=sniffType(new Uint8Array(await blob.slice(0,80).arrayBuffer()));
+      if(guess) file=new File([blob],name || `source.${EXT_BY_TYPE[guess] || 'bin'}`,{type:guess});
+    } else if(!name) file=new File([blob],`source.${EXT_BY_TYPE[type] || 'bin'}`,{type});
+    const kind=kindOf(file);
+    if(!kind) throw new Error(`Unsupported file type: ${name || type || 'unknown'}. Use an image or a video.`);
+    return {file,kind};
+  }
+  async function apiLoadMany(inputs) {
+    assertIdle();
+    if (!Array.isArray(inputs) || !inputs.length || inputs.length>100) throw new Error('loadMany() expects 1–100 media inputs.');
+    const request=sourceRequest, next=[];
+    for(const input of inputs) next.push(await mediaFile(input));
+    assertIdle();
+    if(request!==sourceRequest) throw new Error('The source changed while loading media.');
+    state.sources=next;
+    const pending=switchSource(0), version=sourceRequest;
+    await pending;
+    if(version!==sourceRequest) throw new Error('The source changed while decoding media.');
+    const m=state.media, {kind,file}=next[0];
+    if(!m) throw new Error(`The browser could not decode ${file.name}. Try a different codec or format.`);
+    return {kind,width:m.width,height:m.height,duration:kind==='video' ? m.el.duration : null,count:next.length};
+  }
+  const apiLoad = input => apiLoadMany([input]);
+  async function apiLinkLayer(id,input) {
+    assertIdle();
+    const layer=state.layers.find(l=>l.id===id && l.kind!=='text');
+    if(!layer) throw new Error('Select an existing image or video layer ID.');
+    const {file,kind}=await mediaFile(input);
+    if(kind!==layer.kind) throw new Error(`This layer needs a ${layer.kind} file.`);
+    const asset=await openAsset(file,kind);
+    try {
+      assertIdle();
+      if(!state.layers.includes(layer)) throw new Error('The layer was removed while loading its media.');
+    } catch(err) { asset.close(); throw err; }
+    releaseLayer(layer);
+    Object.assign(layer,{file,asset,source:asset.el,mediaName:file.name});
+    persist(); refreshInspector(false); paint();
+    return id;
   }
 
   function apiSetLayers(specs) {
+    assertIdle();
     if (!Array.isArray(specs)) throw new Error('setLayers() needs an array of layer objects.');
     if (specs.length > maxLayers) throw new Error(`Too many layers: ${specs.length} of ${maxLayers} allowed.`);
     const next = specs.map(spec => sanitizeLayer(spec && spec.kind ? spec : {...spec, kind: 'text'}));
@@ -1107,12 +1071,14 @@
   }
 
   function apiAddLayer(spec) {
+    assertIdle();
     const layer = sanitizeLayer(spec && spec.kind ? spec : {...spec, kind: 'text'});
     if (!addLayer(layer.kind, layer)) throw new Error('Could not add the layer (limit reached).');
     return state.layers.at(-1).id;
   }
 
   function apiRemoveLayer(id) {
+    assertIdle();
     const i = state.layers.findIndex(l => l.id === id);
     if (i < 0) return false;
     releaseLayer(state.layers[i]);
@@ -1123,22 +1089,28 @@
   }
 
   function apiApplyPreset(name) {
-    if (!looks[name]) throw new Error(`Unknown preset “${name}”. Use one of: ${Object.keys(looks).join(', ')}.`);
+    assertIdle();
+    if (!Object.hasOwn(looks,name)) throw new Error(`Unknown preset “${name}”. Use one of: ${Object.keys(looks).join(', ')}.`);
     if (name === 'orbit' && !isVideo()) throw new Error('The orbit preset needs a video source.');
     setLayers(looks[name]());
     return name;
   }
 
   function apiSetProof({client, project, date} = {}) {
+    assertIdle();
+    if (date !== undefined) {
+      if (date !== null && (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date))) throw new Error('Use YYYY-MM-DD for the proof date, or null to reset it.');
+      proofDate=date;
+    }
     if (typeof client === 'string') $('client').value = client.slice(0, 100);
     if (typeof project === 'string') $('project').value = project.slice(0, 100);
     persist();
     schedule();
-    return {client: $('client').value, project: $('project').value, date: date || today()};
+    return {client: $('client').value, project: $('project').value, date: proofDate ?? today()};
   }
 
-  function apiResolveFormat(kind, mime) {
-    const list = kind === 'video' ? WMVideo.formats() : imageFormats;
+  function apiResolveFormat(kind,mime,audio=false) {
+    const list = kind === 'video' ? WMVideo.formats().filter(f=>!audio || f.audio) : imageFormats;
     if (!list.length) throw new Error(kind === 'video' ? 'This browser cannot record video.' : 'This browser cannot encode images.');
     if (!mime) return list[0];
     const found = list.find(f => f.mime === mime) || list.find(f => f.mime.split(';')[0] === mime.split(';')[0]);
@@ -1147,48 +1119,50 @@
   }
 
   async function apiExportImage(options = {}) {
+    assertIdle();
     if (!state.media) throw new Error('Load an image first with WatermarkStudio.load().');
     if (isVideo()) throw new Error('The current source is a video. Use exportVideo().');
     const format = apiResolveFormat('image', options.format || 'image/png');
     const settings = {
       format, edge: +options.longEdge || 0,
       quality: options.quality == null ? 0.92 : clamp(+options.quality, 0.01, 1),
+      preserveMetadata: options.preserveMetadata === true,
       project: options.project ?? $('project').value.trim(),
-      date: options.date || today(),
+      date: options.date ?? proofDate ?? today(),
       layers: state.layers.map(l => ({...l}))
     };
     const entry = source();
-    let out = await photoBlob(state.media, entry, settings, options.client ?? $('client').value.trim());
-    if (options.preserveMetadata !== false) out = { ...out, blob: await preserveMetadata(out.blob, entry.file, format.mime) };
+    const out = await photoBlob(state.media, entry, settings, options.client ?? $('client').value.trim());
     return {blob: out.blob, ext: out.ext, filename: `${safe(stem(entry.file.name))}-proof.${out.ext}`, mime: format.mime};
   }
 
   async function apiExportVideo(options = {}) {
+    assertIdle();
     if (!state.media) throw new Error('Load a video first with WatermarkStudio.load().');
     if (!isVideo()) throw new Error('The current source is an image. Use exportImage().');
     const entry = source(), media = state.media, duration = media.el.duration;
-    const format = apiResolveFormat('video', options.format);
+    const format = apiResolveFormat('video',options.format,options.audio !== false);
     const start = options.start == null ? 0 : Math.max(0, +options.start);
     const end = options.end == null ? duration : Math.min(duration, +options.end);
     if (!(end > start)) throw new Error('The trim end must be after the trim start.');
-    const vars = personVars(entry, options.client ?? $('client').value.trim(), options.project ?? $('project').value.trim(), options.date || today());
+    const vars = personVars(entry, options.client ?? $('client').value.trim(), options.project ?? $('project').value.trim(), options.date ?? proofDate ?? today());
     const layers = usableLayers(state.layers.map(l => ({...l})), entry, vars);
     if (!layers.some(l => l.start < end && (l.end ?? Infinity) > start)) throw new Error('No visible watermark overlaps the trimmed range.');
-    if (state.busy) throw new Error('An export is already running.');
-    state.busy = new AbortController();
+    const signal = startJob();
     try {
       const out = await WMVideo.exportClip({
         file: entry.file, ...dimensions(media, +options.longEdge || 0, true),
         fps: +options.fps || 30, start, end, format,
         quality: options.quality == null ? 0.9 : clamp(+options.quality, 0.25, 1),
-        audio: options.audio !== false, layers, signal: state.busy.signal,
+        audio: options.audio !== false, layers, signal,
         onProgress: options.onProgress, render: (ctx, base, ls, t) => WMRender.draw(ctx, base, ls, t, vars)
       });
-      return {blob: out.blob, ext: out.ext, filename: `${safe(stem(entry.file.name))}-proof.${out.ext}`, mime: format.mime};
-    } finally { state.busy = null; refreshExport(); }
+      return {blob: out.blob, ext: out.ext, filename: `${safe(stem(entry.file.name))}-proof.${out.ext}`, mime: out.blob.type};
+    } finally { endJob(); }
   }
 
   async function apiExportBatch(options = {}) {
+    assertIdle();
     if (!state.sources.some(e => e.kind === 'image')) throw new Error('Add photos first; batches are image-only.');
     const format = apiResolveFormat('image', options.format || 'image/png');
     const roster = (Array.isArray(options.recipients) ? options.recipients : []).map(r => String(r).trim().slice(0, 100)).filter(Boolean);
@@ -1198,29 +1172,41 @@
     const settings = {
       format, edge: +options.longEdge || 0,
       quality: options.quality == null ? 0.92 : clamp(+options.quality, 0.01, 1),
+      preserveMetadata: options.preserveMetadata === true,
       project: options.project ?? $('project').value.trim(),
-      date: options.date || today(),
+      date: options.date ?? proofDate ?? today(),
       layers: state.layers.map(l => ({...l}))
     };
     if (recipients.length > 1 && !settings.layers.some(l => l.visible && l.opacity > 0 && l.kind === 'text' && /\{(?:client|proof)\}/.test(l.text)))
       throw new Error('Add a visible {client} or {proof} token before exporting to several recipients.');
-    const entries = [];
-    for (const [i, entry] of photos.entries()) {
-      const media = await openAsset(entry.file, 'image');
-      try {
-        for (const [j, recipient] of recipients.entries()) {
-          const out = await photoBlob(media, entry, settings, recipient);
-          const folder = roster.length ? `${j + 1}-${safe(recipient)}/` : '';
-          entries.push({name: `${folder}${i + 1}-${safe(stem(entry.file.name))}-proof.${out.ext}`, data: new Uint8Array(await out.blob.arrayBuffer())});
-        }
-      } finally { media.close(); }
-    }
-    return {blob: zip(entries), ext: 'zip', filename: 'watermark-proofs.zip', count: entries.length};
+    const signal=startJob(), entries=[];
+    let bytes=0;
+    try {
+      for (const [i,entry] of photos.entries()) {
+        abortCheck(signal);
+        const media=await openAsset(entry.file,'image');
+        try {
+          for(const [j,recipient] of recipients.entries()) {
+            abortCheck(signal);
+            const out=await photoBlob(media,entry,settings,recipient);
+            bytes+=out.blob.size;
+            if(bytes>150*1024*1024) throw new Error('Batch exceeds 150 MiB. Lower the long edge or split the batch.');
+            const folder=roster.length ? `${j+1}-${safe(recipient)}/` : '';
+            entries.push({name:`${folder}${i+1}-${safe(stem(entry.file.name))}-proof.${out.ext}`,data:new Uint8Array(await out.blob.arrayBuffer())});
+            $('progress').value=entries.length/(photos.length*recipients.length);
+          }
+        } finally { media.close(); }
+      }
+      abortCheck(signal);
+      return {blob:zip(entries),ext:'zip',mime:'application/zip',filename:'watermark-proofs.zip',count:entries.length};
+    } finally { endJob(); }
   }
 
   Object.assign(api, {
     version: '2.0',
     load: apiLoad,
+    loadMany: apiLoadMany,
+    linkLayer: apiLinkLayer,
     getState: () => ({
       source: source() ? {name: source().file.name, kind: source().kind, width: state.media?.width ?? null, height: state.media?.height ?? null} : null,
       layers: state.layers.map(l => ({
@@ -1228,7 +1214,7 @@
         layout: l.layout, x: l.x, y: l.y, size: l.size, opacity: l.opacity, angle: l.angle,
         start: l.start, end: l.end, blend: l.blend, plate: l.plate
       })),
-      proof: {client: $('client').value, project: $('project').value, date: today()},
+      proof: {client: $('client').value, project: $('project').value, date: proofDate ?? today()},
       presets: Object.keys(looks),
       limits: {maxLayers, batch: 100},
       formats: {image: imageFormats.map(f => f.mime), video: WMVideo.formats().map(f => f.mime)},
@@ -1242,7 +1228,7 @@
     exportImage: apiExportImage,
     exportVideo: apiExportVideo,
     exportBatch: apiExportBatch,
-    reset: () => { applyReset(); return true; },
+    reset: () => { assertIdle(); applyReset(); return true; },
     loadFont: async (data, name) => {
       const bytes = data instanceof ArrayBuffer ? data : await data.arrayBuffer();
       return installFont(bytes, name || 'custom-font.woff2');
@@ -1250,7 +1236,7 @@
     listFonts: () => [...new Set([...$('font').options].map(o => o.value))],
     describe: () => Object.freeze({
       name: 'Watermark Studio', version: '2.0',
-      methods: ['load', 'getState', 'setLayers', 'addLayer', 'removeLayer', 'applyPreset', 'setProof', 'exportImage', 'exportVideo', 'exportBatch', 'reset', 'loadFont', 'listFonts', 'ready'],
+      methods: ['load', 'loadMany', 'linkLayer', 'getState', 'setLayers', 'addLayer', 'removeLayer', 'applyPreset', 'setProof', 'exportImage', 'exportVideo', 'exportBatch', 'reset', 'loadFont', 'listFonts', 'ready'],
       layerFields: recipeProps.concat(['kind']),
       layout: ['anchor', 'tile', 'orbit'],
       tokens: ['client', 'project', 'file', 'date', 'proof']

@@ -1,4 +1,5 @@
 # Watermark Studio — free for anyone, including AI agents.
+# Project-path copy for reference. Crawlers look for policy at the host root.
 User-agent: *
 Allow: /
 
@@ -31,7 +32,7 @@ User-agent: Applebot-Extended
 Allow: /
 
 # Machine-readable entry points for agents
-#   /llms.txt      capability + API summary
-#   /AGENTS.md     integration notes
-#   /sitemap.xml   canonical URLs
+#   /watermark-studio/llms.txt      capability + API summary
+#   /watermark-studio/AGENTS.md     integration notes
+#   /watermark-studio/sitemap.xml   canonical URLs
 Sitemap: https://bdunn77.github.io/watermark-studio/sitemap.xml

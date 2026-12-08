@@ -6,13 +6,13 @@
 <meta name="description" content="Free offline photo and video watermark editor with animated video layers and per-recipient client proofs. No upload, no account, no install. Scriptable by AI agents via window.WatermarkStudio.">
 <link rel="canonical" href="https://bdunn77.github.io/watermark-studio/">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23101418%27/%3E%3Ctext x=%2716%27 y=%2723%27 font-family=%27system-ui,sans-serif%27 font-size=%2717%27 font-weight=%27700%27 text-anchor=%27middle%27 fill=%27%23a1f5d8%27%3EW%3C/text%3E%3C/svg%3E">
-<link rel="alternate" type="text/markdown" href="llms.txt" title="Machine-readable summary for AI agents">
+<link rel="alternate" type="text/plain" href="llms.txt" title="Machine-readable summary for AI agents">
 <title>Watermark Studio</title>
 <link rel="stylesheet" href="studio.css?v=12">
 <!-- Versioned so a returning visitor cannot keep running a cached build. -->
 <script src="renderer.js?v=3" defer></script>
 <script src="video-export.js?v=3" defer></script>
-<script src="studio.js?v=14" defer></script>
+<script src="studio.js?v=15" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -23,15 +23,16 @@
   "operatingSystem": "Any browser (Chromium recommended for video export)",
   "url": "https://bdunn77.github.io/watermark-studio/",
   "sameAs": ["https://github.com/bdunn77/watermark-studio"],
-  "description": "Free, offline browser photo and video watermark editor with text, image, and animated video layers, tiled or orbiting placement, and per-recipient client proofs with visible reference codes. Exposes a promise-based JavaScript API for automation by AI agents.",
+  "description": "Free, offline browser photo and video watermark editor with text, image, and animated video layers, tiled or orbiting placement, and per-recipient client proofs with visible reference codes. Exposes a browser JavaScript API for automation by AI agents.",
   "isAccessibleForFree": true,
   "license": "https://opensource.org/licenses/MIT",
   "softwareVersion": "2.0",
   "featureList": [
     "Photo and video watermarking with no upload",
     "Text, image, and animated video watermark layers",
-    "Tiled, anchored, and orbiting placement",
+    "Tiled and anchored placement; orbiting placement on videos",
     "Per-recipient proof tokens with batch ZIP export",
+    "Custom fonts and optional camera and credit tags for JPEG and PNG",
     "Programmatic agent API (window.WatermarkStudio)"
   ],
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
@@ -117,8 +118,8 @@
       <fieldset id="exportSettings"><legend class="sr">Export settings</legend>
         <div class="pair"><label>Format <select id="format"></select></label><label>Long edge <select id="edge"><option value="0">Original</option><option value="3840">3840 px</option><option value="1920">1920 px</option><option value="1280">1280 px</option><option value="960">960 px</option></select></label></div>
         <label id="qualityRow">Quality <input id="quality" type="range" min="25" max="100" value="90"><output id="qualityValue">90%</output></label>
-        <label class="check metaRow"><input id="preserveMeta" type="checkbox" checked> Keep EXIF camera data and ICC colour profile</label>
-        <p class="muted metaRow" id="metaHint">Copied from your original into the JPEG or PNG. Photos are already straightened, so the orientation tag is reset to avoid double rotation.</p>
+        <label class="check metaRow"><input id="preserveMeta" type="checkbox" aria-describedby="metaHint"> Keep camera and credit tags</label>
+        <p class="muted metaRow" id="metaHint">Optional for JPEG and PNG: camera make and model, artist and copyright. GPS and original thumbnails are not copied. Colours use the browser’s output colour space.</p>
         <div id="videoSettings" hidden>
           <div class="help-label">Video trimming <span class="help"><button type="button" class="help-trigger" aria-label="Help: Trim a video" aria-describedby="help-trim">?</button><span id="help-trim" class="help-tip" role="tooltip" hidden><strong>Trim a video</strong><span>Scrub to a frame, then click Set start here or Set end here. You can also type times in seconds. Leave the end blank to export to the end of the source.</span></span></span></div>
           <div class="pair"><label>Trim start (s) <input id="trimStart" type="number" min="0" value="0" step="any" aria-describedby="trimHint"></label><label>Trim end (s) <input id="trimEnd" type="number" min="0" placeholder="To end" step="any" aria-describedby="trimHint"></label></div>
